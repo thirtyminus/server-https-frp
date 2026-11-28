@@ -1,0 +1,154 @@
+---
+name: server-https-frp
+description: 在新服务器上安装 nginx 与基础软件、签发 SSL 证书、把域名解析到该服务器并配置 frps 内网穿透。当用户给一台新服务器要求装基础软件、绑域名、配 https 或配 frp 时使用。不用于已有系统的日常运维。
+---
+
+# 新服务器上线：基础软件 + 域名 + HTTPS + frps
+
+用户丢来一台新服务器（IP、账号、密钥），要求把环境搭起来、域名指过来、上 HTTPS，并用 frp 把内网服务发布出去。全程在服务器上操作，输入只有下面几个变量。
+
+## 先确认变量
+
+| 变量 | 含义 | 示例 |
+|---|---|---|
+| `SERVER_IP` | 服务器公网 IP | 203.0.113.10 |
+| `SSH_USER` | 登录用户 | root / ubuntu / ecs-user |
+| `SSH_KEY` | 私钥本地路径 | ~/.ssh/id_ed25519 |
+| `DOMAIN` | 完整域名 | nas.example.com |
+| `ZONE` | 主域名（在哪个平台解析） | example.com |
+| `BACKEND` | nginx 反代目标 | 127.0.0.1:8080 |
+| `FRP_PORT` | frps 监听端口 | 47210 |
+| `ALIYUN_PROFILE` | 有 DNS 权限的 AK profile（阿里云才需要） | default |
+
+缺项就问，不要猜。token 和面板密码每次现场生成：
+
+```bash
+openssl rand -hex 24      # frp token
+openssl rand -base64 18   # dashboard 密码
+```
+
+## 1. 环境摸底
+
+```bash
+ssh -o StrictHostKeyChecking=accept-new -i "$SSH_KEY" "$SSH_USER@$SERVER_IP" \
+  'cat /etc/os-release | head -2; uname -m; nproc; free -h | head -2; df -h / | tail -1; sudo -n true && echo SUDO_OK'
+```
+
+确认包管理器（apt / dnf）、架构（amd64 / arm64）、sudo 是否免密。sudo 要密码就先向用户要。
+
+## 2. 安装基础软件
+
+Debian/Ubuntu：
+
+```bash
+sudo apt-get update -y
+sudo apt-get install -y nginx curl tar openssl ca-certificates
+```
+
+RHEL 系用 `dnf install -y nginx ...`。装完 `systemctl enable --now nginx`，并确认 `curl -sI http://127.0.0.1` 有响应。
+
+如果系统自带 frps 包，先卸载，避免和手装版本冲突。
+
+## 3. 放行端口
+
+云厂商安全组入方向需要：`443/tcp`（必须）、`80/tcp`（要 HTTP-01 或 http 跳转时）、`FRP_PORT/tcp`。
+
+同时检查服务器自身防火墙（`ufw status` / `firewall-cmd --list-ports`），别只改一边。
+
+只看到 `ss -lntp` 有监听不代表外部可达，必须从公网验证：
+
+```bash
+nc -zv "$SERVER_IP" 443
+```
+
+## 4. 域名解析
+
+阿里云（其他平台让用户在控制台手动加 A 记录）：
+
+```bash
+aliyun alidns DescribeDomainRecords --DomainName "$ZONE" --profile "$ALIYUN_PROFILE" --PageSize 50
+```
+
+- 新增或更新 `DOMAIN` 的 A 记录为 `SERVER_IP`，TTL 600
+- **删掉该域名下所有 AAAA 记录**，残留的 `fe80::` 之类会让手机优先走 IPv6 卡死
+- 检查同一域名是否被 DDNS 自动维护（看 `DescribeRecordLogs`），有就提醒用户先关掉，否则会覆盖你的修改
+
+验证查权威 DNS，别只查本地缓存：
+
+```bash
+dig +short "$DOMAIN" A @vip1.alidns.com
+```
+
+## 5. 签发 SSL 证书
+
+```bash
+bash scripts/issue-cert.sh "$DOMAIN" "$EMAIL" http   # 80 可用
+bash scripts/issue-cert.sh "$DOMAIN" "$EMAIL" alpn   # 只开了 443
+```
+
+脚本会把证书装到 `/etc/nginx/ssl/`。http 模式用 webroot，不停服务；alpn 模式需要临时停 nginx 让出 443。装完确认：
+
+```bash
+openssl x509 -in /etc/nginx/ssl/$DOMAIN.fullchain.pem -noout -subject -dates
+```
+
+## 6. nginx 站点
+
+以 `scripts/nginx-site.conf.tpl` 渲染到 `/etc/nginx/conf.d/$DOMAIN.conf`（占位符 `{{DOMAIN}}`、`{{BACKEND}}`）。模板已含 WebSocket 升级、大文件上传、ACME 验证目录。改完 `nginx -t && systemctl reload nginx`。
+
+## 7. 安装 frps
+
+```bash
+FRP_VER=0.72.0
+curl -fL -o /tmp/frp.tgz "https://ghfast.top/https://github.com/fatedier/frp/releases/download/v${FRP_VER}/frp_${FRP_VER}_linux_amd64.tar.gz"
+tar xzf /tmp/frp.tgz -C /tmp
+sudo install -d /usr/local/frp
+sudo install -m 755 "/tmp/frp_${FRP_VER}_linux_amd64/frps" /usr/local/frp/frps
+```
+
+用 `scripts/frps.toml.tpl` 渲染 `/usr/local/frp/frps.toml`，然后：
+
+```bash
+sudo /usr/local/frp/frps verify -c /usr/local/frp/frps.toml
+```
+
+写 systemd 单元（`Restart=always`、`ExecStart=/usr/local/frp/frps -c /usr/local/frp/frps.toml`），`enable --now`。
+
+三个关键配置：`proxyBindAddr = "127.0.0.1"`（转发端口不对公网暴露）、`transport.tls.force = true`、`webServer.addr = "127.0.0.1"`（面板只走 SSH 隧道）。
+
+## 8. 客户端 frpc
+
+用 `scripts/frpc.toml.tpl` 渲染后交给用户放到内网机器上。**最容易漏的是 `[[proxies]]` 段**：只填 serverAddr 和 token 时，frps 面板会显示 `clientCounts: 1` 但 `proxies: []`，访问报 502。
+
+如果内网服务开了强制 HTTPS 跳转，`localPort` 要填它的 HTTP 端口，否则代理会循环。
+
+## 9. 验证
+
+```bash
+# frps 在线且代理已注册
+curl -s -u admin:"$DASHBOARD_PWD" http://127.0.0.1:7500/api/proxy/tcp
+# 本机反代
+curl -sI -H "Host: $DOMAIN" https://127.0.0.1/ --insecure | head -1
+# 公网 TLS + 响应
+openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" </dev/null 2>/dev/null | grep "Verify return code"
+curl -sI "https://$DOMAIN/" | head -1
+```
+
+三项都返回 200 才算完成。本机 curl 失败但服务器侧正常时，先怀疑本机代理（Clash 等），不要改服务器。
+
+## 常见问题
+
+| 现象 | 原因 |
+|---|---|
+| 502 Bad Gateway | frpc 没注册代理，或 BACKEND 端口填错 |
+| clientCounts=1 但 proxies 为空 | frpc 漏写 `[[proxies]]` |
+| 手机打不开、电脑正常 | 残留 AAAA / 手机 DNS 缓存 / 路由器劫持，先用 4G 测 |
+| 用一段时间自己坏了 | DDNS 把 A 记录改回旧 IP |
+| 本机 curl 报 RST 或 000 | 本机代理劫持，与服务器无关 |
+| 续期后短暂 502 | alpn 模式停过 nginx，几秒后自愈 |
+
+详细记录见 `references/pitfalls.md`。
+
+## 交付
+
+给用户的清单：域名、证书到期日、frps 面板地址（仅本机，需 SSH 隧道）、面板密码、客户端 frpc 配置、以及需要人工确认的安全组端口。
