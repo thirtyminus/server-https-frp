@@ -87,3 +87,45 @@ sudo awk '{print $1}' /var/log/nginx/access.log | sort | uniq -c | sort -rn | he
 ```
 
 用户设备 IP 完全没出现，说明请求没出用户局域网，方向应转向 DNS、路由器或代理，而不是继续改服务器。
+
+## 11. nginx 版本决定 http2 写法
+
+Ubuntu 24.04 官方源装的是 **nginx 1.24**，它不认识 `http2 on;` 这个指令（1.25.1 才引入），配置校验会直接失败：
+
+```
+unknown directive "http2" in /etc/nginx/conf.d/xxx.conf
+```
+
+在 1.24 上必须写成一行：
+
+```nginx
+listen 443 ssl http2;
+```
+
+这条在 1.25.1+ 仍可用（只是有 deprecated 警告），所以模板统一用这种写法兼容性最好。
+
+## 12. 脚本里的变量分词（zsh vs bash）
+
+把一组参数存进变量再拼接，在 zsh 里不会自动分词，整串会被当成一个参数：
+
+```bash
+P="--profile ecs --RegionId cn-qingdao"
+aliyun ecs DescribeInstances $P --PageSize 1
+# 报错：'--profile ecs --RegionId cn-qingdao' is not a valid parameter
+```
+
+要么直接展开写全，要么用数组（`A=(aliyun --profile ecs ...); "${A[@]}" ...`），要么在 zsh 里用 `${=P}`。写在脚本里时用数组最稳。
+
+## 13. 阿里云镜像默认用户不一定是 root 或 ecs-user
+
+同一家云、同一个 Ubuntu 大版本，不同镜像批次的默认登录用户可能不同。遇到过只有 `root` 可用、`ecs-user` 根本没创建的情况。
+
+开机后第一件事就是探测：
+
+```bash
+for u in root ecs-user ubuntu; do
+  ssh -o BatchMode=yes -i key $u@IP 'echo OK' 2>&1 | tail -1
+done
+```
+
+别默认 `ecs-user` 一定存在。

@@ -27,6 +27,23 @@ openssl rand -hex 24      # frp token
 openssl rand -base64 18   # dashboard 密码
 ```
 
+## 0. 自动开通服务器（还没有机器时）
+
+用户只有阿里云账号、没有现成服务器时，用 `scripts/provision-ecs.sh` 一条命令开出来。前提是已有一个带 ECS + VPC 权限的 profile（见 `references/aliyun-api.md` 的权限清单）。
+
+```bash
+bash scripts/provision-ecs.sh ecs cn-qingdao ecs.u1-c1m1.large \
+  ubuntu_24_04_x64_20G_alibase_20261016.vhd ecs-key "22,80,443,47210"
+```
+
+脚本会：查默认 VPC（交换机 ID 就在返回里）→ 复用或创建安全组 → 放行端口 → 查价 → DryRun → 正式下单 → 轮询到 Running → 输出公网 IP。
+
+三个必须注意的点：
+
+- 参数错误被拒时看 `error_code`：`Forbidden.RAM` 是缺权限，`DryRunOperation` 是通过
+- 抢占式加 `--SpotDuration 1`，只保证首小时不被回收，长期服务别用
+- 阿里云 Ubuntu 镜像默认用户可能是 **root**，开机后先探测 `root/ecs-user/ubuntu`，缺 `ecs-user` 就按 `references/aliyun-api.md` 第 4 节补建
+
 ## 一键部署（优先走这条）
 
 确认变量后，把脚本传到服务器一次跑完，跳过下面 2–7 步：
@@ -172,7 +189,10 @@ curl -sI "https://$DOMAIN/" | head -1
 
 ## 配套文件
 
+- `scripts/provision-ecs.sh` —— 自动开通阿里云 ECS（默认 VPC、安全组、DryRun、下单、取 IP）
 - `scripts/bootstrap.sh` —— 一键完成服务器端全部初始化，执行后打印 token 与面板密码
 - `scripts/issue-cert.sh` —— 单独签发证书（http / alpn 两种模式）
 - `scripts/*.tpl` —— frps、nginx、frpc 配置模板
 - `references/checklist.md` —— 下单到交付的逐项核对清单
+- `references/aliyun-api.md` —— 阿里云 API 权限、参数与错误码速查
+- `references/pitfalls.md` —— 实战踩坑记录
