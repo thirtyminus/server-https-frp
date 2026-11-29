@@ -22,8 +22,9 @@ server {
 }
 
 server {
-    listen 443 ssl;
-    http2 on;
+    # nginx 1.25.1 之前用这条；1.25.1+ 也可用，只是会有 deprecated 警告
+    # 若用 1.25.1+ 想消除警告，改成两行：listen 443 ssl;  +  http2 on;
+    listen 443 ssl http2;
     server_name {{DOMAIN}};
 
     ssl_certificate     /etc/nginx/ssl/{{DOMAIN}}.fullchain.pem;
