@@ -27,6 +27,23 @@ openssl rand -hex 24      # frp token
 openssl rand -base64 18   # dashboard 密码
 ```
 
+## 一键部署（优先走这条）
+
+确认变量后，把脚本传到服务器一次跑完，跳过下面 2–7 步：
+
+```bash
+scp -i "$SSH_KEY" scripts/bootstrap.sh scripts/issue-cert.sh \
+    scripts/frps.toml.tpl scripts/nginx-site.conf.tpl "$SSH_USER@$SERVER_IP:/tmp/"
+ssh -i "$SSH_KEY" "$SSH_USER@$SERVER_IP" \
+    "sudo bash /tmp/bootstrap.sh $DOMAIN <邮箱> $FRP_PORT $REMOTE_PORT http <内网端口>"
+```
+
+脚本依次完成：装基础软件 → 装 frps → 渲染配置并起服务 → 配 nginx 反代 → 放自签证书占位 → 签发正式证书 → 打印 token、面板密码和客户端 frpc 配置（写到 `/root/frpc.toml`）。
+
+跑完只需做两件事：改 DNS（第 5 步）、把 `/root/frpc.toml` 拷到内网机器并改 `localPort`（第 8 步）。
+
+脚本失败或需要手工微调时，再按下面逐步执行。逐项核对用 `references/checklist.md`。
+
 ## 1. 环境摸底
 
 ```bash
@@ -152,3 +169,10 @@ curl -sI "https://$DOMAIN/" | head -1
 ## 交付
 
 给用户的清单：域名、证书到期日、frps 面板地址（仅本机，需 SSH 隧道）、面板密码、客户端 frpc 配置、以及需要人工确认的安全组端口。
+
+## 配套文件
+
+- `scripts/bootstrap.sh` —— 一键完成服务器端全部初始化，执行后打印 token 与面板密码
+- `scripts/issue-cert.sh` —— 单独签发证书（http / alpn 两种模式）
+- `scripts/*.tpl` —— frps、nginx、frpc 配置模板
+- `references/checklist.md` —— 下单到交付的逐项核对清单
