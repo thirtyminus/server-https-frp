@@ -227,6 +227,8 @@ curl -sI "https://$DOMAIN/" | head -1
 | EIP 能申请但不能绑定 | 缺 `vpc:AssociateEipAddress` / `vpc:AddCommonBandwidthPackageIp` |
 | `--RegionId value "cn-hongkong" is not allowed` | RAM 策略里的 `acs:RequestedRegion` 地域条件卡住 |
 | 续期后短暂 502 | alpn 模式停过 nginx，几秒后自愈 |
+| frpc 报 `dial tcp IP:端口: i/o timeout`，但海外节点探测端口秒通 | 国内运营商到该 IP 段不通，**换 EIP 网段**（如 `8.210.x`→`47.238.x`），不要重装服务器 |
+| frps 显示 `clientCounts: 1` 但 `proxies: []` | 飞牛等客户端要单独「添加代理」，不是只改服务器地址 |
 
 详细记录见 `references/pitfalls.md`。
 

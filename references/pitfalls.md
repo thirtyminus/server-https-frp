@@ -276,3 +276,59 @@ done
 ```
 
 若某个域名返回的是**别人的 CN**，说明它没有独立 `server` 块，回落到了第一个 443 块。
+
+## 21. 换 EIP 网段解决"客户端连不上服务器"
+
+**这是最容易被误判成"服务器没配好"的坑。**
+
+现象：frpc 日志刷
+
+```
+connect to server error: dial tcp x.x.x.x:47210: i/o timeout
+```
+
+而服务器侧 `ss -lntp` 监听正常、安全组放行 `0.0.0.0/0`、第三方海外节点探测端口秒通。此时**不是服务器问题，是国内运营商到该 IP 段的路由问题**。
+
+阿里云香港不同 EIP 网段对国内家宽的连通性差异极大（实测 2026-12）：
+
+| 网段 | 国内家宽 | 海外节点 |
+|---|---|---|
+| `8.210.x.x` | **不通（i/o timeout）** | 全通 0.2s |
+| `47.238.x.x` | 通 | 全通 0.25s |
+
+判断方法：用第三方节点探测端口，若海外全通而客户端超时，就是链路问题：
+
+```bash
+curl -s "https://check-host.net/check-tcp?host=IP:PORT&max_nodes=4" -H 'Accept: application/json'
+curl -s "https://check-host.net/check-result/<request_id>"
+```
+
+解决：**重新申请 EIP，换一个网段**。EIP 可以随时解绑释放，域名和证书都不用动（Let's Encrypt 证书绑域名不绑 IP，换 IP 后只需更新 A 记录）：
+
+```bash
+aliyun vpc UnassociateEipAddress --region cn-hongkong --AllocationId eip-old
+aliyun vpc ReleaseEipAddress     --region cn-hongkong --AllocationId eip-old
+aliyun vpc AllocateEipAddress    --region cn-hongkong --InternetChargeType PayByTraffic --Bandwidth 5 --Name eip-new
+aliyun vpc AssociateEipAddress   --region cn-hongkong --AllocationId eip-new --InstanceId i-xxx --InstanceType EcsInstance
+aliyun vpc AddCommonBandwidthPackageIp --region cn-hongkong --BandwidthPackageId cbwp-xxx --IpInstanceId eip-new
+```
+
+换完立刻改 A 记录，`dig +short 域名 A @vip1.alidns.com` 确认生效即可。
+
+**不要在这上面浪费时间重装 nginx、重配 frps、改安全组**——那些都跟这个现象无关。
+
+## 22. 飞牛内置 FRP 客户端要单独"添加代理"
+
+飞牛 fnOS 的「设置 → 远程访问 → FRP」有四个标签：服务器 / 添加代理 / 配置文件 / 日志。
+
+改服务器地址只是换连接目标，**转发规则要在「添加代理」里单独建**，否则 frps 面板显示 `clientCounts: 1` 但 `proxies: []`，访问 502：
+
+| 字段 | 值 |
+|---|---|
+| 代理名称 | `fnos-web` |
+| 类型 | TCP |
+| 本地 IP | `127.0.0.1` |
+| 本地端口 | `5666`（飞牛 Web 端口） |
+| 远程端口 | `15666`（与 nginx `proxy_pass` 保持一致） |
+
+排障先看「日志」标签，`i/o timeout` 是链路问题，`token mismatch` 是密码问题，`login to server success` 之后才是代理规则问题。
