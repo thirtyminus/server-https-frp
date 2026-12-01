@@ -19,6 +19,7 @@ description: 在新服务器上安装 nginx 与基础软件、签发 SSL 证书�
 | `BACKEND` | nginx 反代目标 | 127.0.0.1:8080 |
 | `FRP_PORT` | frps 监听端口 | 47210 |
 | `ALIYUN_PROFILE` | 有 DNS 权限的 AK profile（阿里云才需要） | default |
+| `BANDWIDTH_PACKAGE` | 共享带宽包 ID（可选，有就挂上） | cbwp-xxxx |
 
 缺项就问，不要猜。token 和面板密码每次现场生成：
 
@@ -29,20 +30,60 @@ openssl rand -base64 18   # dashboard 密码
 
 ## 0. 自动开通服务器（还没有机器时）
 
-用户只有阿里云账号、没有现成服务器时，用 `scripts/provision-ecs.sh` 一条命令开出来。前提是已有一个带 ECS + VPC 权限的 profile（见 `references/aliyun-api.md` 的权限清单）。
+用户只有阿里云账号、没有现成服务器时，用 `scripts/provision-ecs.sh` 一条命令开出来。前提是已有一个带 ECS + VPC 全套权限的 profile（见 `references/aliyun-api.md` 的权限清单，**必须包含 EIP 与 DeleteInstance**）。
 
 ```bash
-bash scripts/provision-ecs.sh ecs cn-qingdao ecs.u1-c1m1.large \
-  ubuntu_24_04_x64_20G_alibase_20261016.vhd ecs-key "22,80,443,47210"
+bash scripts/provision-ecs.sh ecs cn-hongkong ecs.e-c2m1.large \
+  ubuntu_24_04_x64_20G_alibase_20261123.vhd ecs-key "22,80,443,47210" \
+  nas-hk cbwp-j6c4tmr9adrxigx0l4kra
 ```
 
-脚本会：查默认 VPC（交换机 ID 就在返回里）→ 复用或创建安全组 → 放行端口 → 查价 → DryRun → 正式下单 → 轮询到 Running → 输出公网 IP。
+脚本会：查默认 VPC（交换机 ID 就在返回里）→ 复用或创建安全组 → 放行端口 → 查价 → DryRun → 正式下单（**不带公网 IP**）→ 轮询到 Running → 申请 EIP → 绑定实例 → 加入共享带宽 → 输出 EIP 地址。
+
+### 选规格：先查价，别套用上次的
+
+同地域同核心数价格能差 7 倍。香港实测（2026-12，抢占价）：
+
+| 规格 | 元/h | 适用 |
+|---|---|---|
+| `ecs.e-c2m1.large`（2C1G） | 0.077 | nginx + frps 够用，**首选** |
+| `ecs.e-c1m1.large`（2C2G） | 0.139 | 要稍多内存 |
+| `ecs.t6-c1m1.large` | 0.180 | 突发型，不推荐 |
+| `ecs.u1-c1m1.large`（2C2G） | 0.542 | 企业级，纯转发是浪费 |
+
+下单前逐个候选跑一次 `DescribePrice` 比价，别默认沿用上批次的 `u1`。
 
 三个必须注意的点：
 
 - 参数错误被拒时看 `error_code`：`Forbidden.RAM` 是缺权限，`DryRunOperation` 是通过
 - 抢占式加 `--SpotDuration 1`，只保证首小时不被回收，长期服务别用
 - 阿里云 Ubuntu 镜像默认用户可能是 **root**，开机后先探测 `root/ecs-user/ubuntu`，缺 `ecs-user` 就按 `references/aliyun-api.md` 第 4 节补建
+
+### 为什么必须用 EIP 而不是自带公网 IP
+
+`RunInstances` 带 `--InternetMaxBandwidthOut` 得到的是随实例的 NAT 公网 IP：释放即消失、不能换绑、进不了共享带宽。所以下单时**不传任何带宽参数**，创建后单独挂 EIP：
+
+```bash
+aliyun vpc AllocateEipAddress --region cn-hongkong --InternetChargeType PayByTraffic --Bandwidth 5 --Name nas-eip
+aliyun vpc AssociateEipAddress --region cn-hongkong --AllocationId eip-xxx --InstanceId i-xxx --InstanceType EcsInstance
+aliyun vpc AddCommonBandwidthPackageIp --region cn-hongkong --BandwidthPackageId cbwp-xxx --IpInstanceId eip-xxx
+```
+
+EIP 未绑定也计费，申请后立刻绑。已有 NAT 公网 IP 又不想重建时，用 `ecs:ConvertNatPublicIpToEip` 原地转换，IP 不变。
+
+### SSH 连不上先别怀疑服务器
+
+新机器 `Operation timed out` 时，先用第三方节点验证端口是否真的通：
+
+```bash
+curl -s "https://check-host.net/check-tcp?host=IP:22&max_nodes=4" -H 'Accept: application/json'
+```
+
+海外节点都在 0.3s 内连通 → 服务器没问题，是本机 Clash 分流。让 SSH 走本地代理：
+
+```bash
+ssh -o ProxyCommand='nc -X connect -x 127.0.0.1:7890 %h %p' root@IP
+```
 
 ## 一键部署（优先走这条）
 
@@ -179,6 +220,12 @@ curl -sI "https://$DOMAIN/" | head -1
 | 手机打不开、电脑正常 | 残留 AAAA / 手机 DNS 缓存 / 路由器劫持，先用 4G 测 |
 | 用一段时间自己坏了 | DDNS 把 A 记录改回旧 IP |
 | 本机 curl 报 RST 或 000 | 本机代理劫持，与服务器无关 |
+| SSH `Operation timed out`，但 check-host 多节点秒通 | 本机 Clash 分流，用 `ProxyCommand` 走本地代理 |
+| `sshpass` + heredoc 报 `Permission denied` 反复三次 | heredoc 占了 stdin，不是密码错，改 scp 传脚本执行 |
+| `nginx -t` 报 `SSL_CTX_set_cipher_list("PROFILE=SYSTEM") failed` | Ubuntu 不认 RHEL 写法，换显式 `ssl_ciphers` 列表 |
+| 抢占式价格比上次贵好几倍 | 规格套用了 `u1`，同地域 `e` 系列只要 1/7 |
+| EIP 能申请但不能绑定 | 缺 `vpc:AssociateEipAddress` / `vpc:AddCommonBandwidthPackageIp` |
+| `--RegionId value "cn-hongkong" is not allowed` | RAM 策略里的 `acs:RequestedRegion` 地域条件卡住 |
 | 续期后短暂 502 | alpn 模式停过 nginx，几秒后自愈 |
 
 详细记录见 `references/pitfalls.md`。

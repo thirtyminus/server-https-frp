@@ -129,3 +129,150 @@ done
 ```
 
 别默认 `ecs-user` 一定存在。
+
+## 14. `ssl_ciphers PROFILE=SYSTEM` 在 Ubuntu 上直接炸
+
+RHEL/CentOS 系的写法，Ubuntu 24.04 的 OpenSSL 3 不认识，`nginx -t` 报：
+
+```
+SSL_CTX_set_cipher_list("PROFILE=SYSTEM") failed (SSL: error:0A0000B9:SSL routines::no cipher match)
+```
+
+Ubuntu/Debian 上改用显式套件：
+
+```nginx
+ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+```
+
+TLS1.3 的套件不受这行控制，所以不必列。
+
+## 15. `sshpass` 与 heredoc 抢 stdin，报密码错
+
+用 `sshpass -p xxx ssh host 'bash -s' <<EOF ... EOF` 传脚本时，stdin 被 heredoc 占用，ssh 拿不到 sshpass 送来的密码，表现为：
+
+```
+Permission denied, please try again.  (反复三次)
+root@IP: Permission denied (publickey,password).
+```
+
+**不是密码错。** 改成本地写脚本 → `scp` 上传 → `ssh 'bash /tmp/x.sh'`，或者 `ssh host 'bash -c "$(cat script)"'`。
+
+## 16. SSH 超时但服务器完全正常：先用第三方节点验证
+
+本机 Clash TUN 会把到新 IP 的流量丢进不通的分支，SSH 表现为 `Operation timed out`，很容易误判成"机器没起来 / 安全组没开"。
+
+用第三方多节点验证端口：
+
+```bash
+curl -s "https://check-host.net/check-tcp?host=IP:22&max_nodes=4" -H 'Accept: application/json'
+# 取 request_id 后
+curl -s "https://check-host.net/check-result/<request_id>"
+```
+
+若 4 个海外节点都在 0.3s 内连通，说明服务器侧完好，问题在本机。此时让 SSH 走本地代理：
+
+```bash
+ssh -o ProxyCommand='nc -X connect -x 127.0.0.1:7890 %h %p' root@IP
+```
+
+## 17. 抢占式规格选错，价格差 7 倍
+
+同一地域、同样 2 核，不同实例族价格能差一个数量级（香港实测售价，2026-12）：
+
+| 规格 | 抢占价 元/h |
+|---|---|
+| `ecs.e-c2m1.large`（2C1G，经济型） | **0.077** |
+| `ecs.e-c1m1.large`（2C2G，经济型） | 0.139 |
+| `ecs.t6-c1m1.large`（突发型） | 0.180 |
+| `ecs.u1-c1m1.large`（2C2G，企业级） | 0.542 |
+
+只跑 nginx + frps，`e` 系列足够，别默认套用上次的 `u1`。下单前务必按候选规格逐个查价：
+
+```bash
+aliyun ecs DescribePrice --RegionId cn-hongkong --InstanceType ecs.e-c2m1.large \
+  --ImageId <镜像> --PriceUnit Hour --SpotStrategy SpotAsPriceGo \
+  --ResourceType instance --Amount 1 \
+  --SystemDisk.Category cloud_essd --SystemDisk.Size 40
+```
+
+`DescribePrice` 必须带 `--SystemDisk.Category`，否则报 `InvalidSystemDiskCategory`。
+
+## 18. RAM 用户的权限是"问一次补一次"，先列全清单
+
+只给了创建类权限时，会出现"能开机、不能删机、不能绑 EIP"的半瘫状态。一次性给足：
+
+```json
+{
+  "Version": "1",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": [
+      "ecs:RunInstances", "ecs:DescribeInstances", "ecs:DeleteInstance",
+      "ecs:DescribeImages", "ecs:DescribePrice", "ecs:DescribeKeyPairs",
+      "ecs:CreateSecurityGroup", "ecs:DescribeSecurityGroups",
+      "ecs:AuthorizeSecurityGroup", "ecs:DescribeSecurityGroupAttribute",
+      "ecs:ConvertNatPublicIpToEip", "ecs:RunCommand",
+      "vpc:DescribeVpcs", "vpc:DescribeEipAddresses",
+      "vpc:AllocateEipAddress", "vpc:AssociateEipAddress",
+      "vpc:UnassociateEipAddress", "vpc:ReleaseEipAddress",
+      "vpc:AddCommonBandwidthPackageIp", "vpc:DescribeCommonBandwidthPackages"
+    ],
+    "Resource": "*"
+  }]
+}
+```
+
+注意 `vpc` 和 `ecs` 是**两个产品**，EIP 相关全部走 `vpc:` 前缀；只有 `DescribeEipAddresses` 在 ecs 侧也有同名接口。
+
+还有一个隐蔽陷阱：策略里若写了 `acs:RequestedRegion` 条件，CLI 会报
+
+```
+--RegionId value "cn-hongkong" is not allowed  (did_you_mean: cn-beijing)
+```
+
+这是**策略地域条件**卡住，不是参数写错。
+
+## 19. 不要用"分配公网 IP"，直接 EIP + 共享带宽
+
+`RunInstances` 里传 `--InternetMaxBandwidthOut 50 --InternetChargeType PayByTraffic` 得到的是**随实例的 NAT 公网 IP**：释放实例即消失、不能换绑、不能进共享带宽。
+
+正确做法是**创建时不带公网 IP，再单独挂 EIP**：
+
+```bash
+# 1. 下单时不传带宽参数，实例只有内网
+aliyun ecs RunInstances ... --InstanceType ecs.e-c2m1.large ...
+
+# 2. 申请 EIP（按量）
+aliyun vpc AllocateEipAddress --region cn-hongkong \
+  --InternetChargeType PayByTraffic --Bandwidth 5 --Name nas-eip
+# → AllocationId=eip-xxx  EipAddress=8.210.x.x
+
+# 3. 绑定到实例
+aliyun vpc AssociateEipAddress --region cn-hongkong \
+  --AllocationId eip-xxx --InstanceId i-xxx --InstanceType EcsInstance
+
+# 4. 加入共享带宽包（之后不再单独收 EIP 带宽费）
+aliyun vpc AddCommonBandwidthPackageIp --region cn-hongkong \
+  --BandwidthPackageId cbwp-xxx --IpInstanceId eip-xxx
+```
+
+EIP **未绑定时也计费**，申请后要立刻绑定。若实例已经开了 NAT 公网 IP 且不想重建，可用 `ecs:ConvertNatPublicIpToEip` 原地转换，IP 不变。
+
+## 20. 一台 nginx 用 SNI 跑多个域名，各用各的证书
+
+443 可以同时承载多个域名，靠客户端 SNI 分流，每个 `server` 块配自己的 `ssl_certificate`，互不干扰：
+
+```nginx
+server { listen 443 ssl http2; server_name a.example.com; ssl_certificate /etc/nginx/ssl/a.fullchain.pem; ... }
+server { listen 443 ssl http2; server_name b.example.com; ssl_certificate /etc/nginx/ssl/b.fullchain.pem; ... }
+```
+
+验证每个域名拿到的是自己的证书：
+
+```bash
+for d in a.example.com b.example.com; do
+  echo | openssl s_client -connect 127.0.0.1:443 -servername $d 2>/dev/null | openssl x509 -noout -subject
+done
+```
+
+若某个域名返回的是**别人的 CN**，说明它没有独立 `server` 块，回落到了第一个 443 块。

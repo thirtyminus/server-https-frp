@@ -4,28 +4,43 @@
 
 ## 1. 权限
 
-下单链路需要两组权限，缺一个就卡住：
+下单链路需要两组权限（`ecs` 与 `vpc` 是**两个产品**），缺一个就卡住：
 
 ```
-ecs:RunInstances            创建实例
-ecs:DescribeInstances       查状态与公网 IP
-ecs:DescribeImages          查镜像
-ecs:DescribeAvailableResource  查可用规格
-ecs:DescribePrice           查价格
-ecs:DescribeSecurityGroups  查安全组
-ecs:CreateSecurityGroup     建安全组
-ecs:AuthorizeSecurityGroup  加放行规则
-ecs:DescribeKeyPairs        校验密钥对
-vpc:DescribeVpcs            查默认 VPC（交换机 ID 藏在里面）
+ecs:RunInstances                 创建实例
+ecs:DescribeInstances            查状态与公网 IP
+ecs:DeleteInstance               释放实例
+ecs:DescribeImages               查镜像
+ecs:DescribeAvailableResource    查可用规格
+ecs:DescribePrice                查价格
+ecs:DescribeSecurityGroups       查安全组
+ecs:CreateSecurityGroup          建安全组
+ecs:AuthorizeSecurityGroup       加放行规则
+ecs:DescribeSecurityGroupAttribute  核对规则是否真的加上
+ecs:DescribeKeyPairs             校验密钥对
+ecs:ConvertNatPublicIpToEip      把已有 NAT 公网 IP 原地转 EIP
+ecs:RunCommand                   云助手执行命令（SSH 不通时的后路）
+
+vpc:DescribeVpcs                 查默认 VPC（交换机 ID 藏在里面）
+vpc:DescribeEipAddresses         查 EIP
+vpc:AllocateEipAddress           申请 EIP
+vpc:AssociateEipAddress          绑定 EIP
+vpc:UnassociateEipAddress        解绑 EIP
+vpc:ReleaseEipAddress            释放 EIP
+vpc:AddCommonBandwidthPackageIp  加入共享带宽
+vpc:DescribeCommonBandwidthPackages  查共享带宽
 ```
 
-最省事是绑系统策略 `AliyunECSFullAccess`，再确保 VPC 只读。
+最省事是绑系统策略 `AliyunECSFullAccess` + `AliyunVPCFullAccess`。
+
+**典型半瘫状态**：只给了创建类权限，能开机能查价，但 `DeleteInstance`、`AssociateEipAddress`、`AddCommonBandwidthPackageIp` 全部 `Forbidden.RAM`，导致"买得起、删不掉、绑不上"。
 
 排查时看 `error_code`：
 
 - `Forbidden.RAM` = 该 Action 没授权
 - `DryRunOperation` = 校验通过（正常）
 - `InvalidSecurityGroupId` = 参数没传或 ID 不对，说明权限已够
+- `--RegionId value "cn-hongkong" is not allowed` = RAM 策略里的 `acs:RequestedRegion` 地域条件卡住，不是参数写错
 
 ## 2. profile 隔离
 

@@ -30,6 +30,7 @@ server {
     ssl_certificate     /etc/nginx/ssl/{{DOMAIN}}.fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/{{DOMAIN}}.key;
     ssl_protocols       TLSv1.2 TLSv1.3;
+    # 不要用 PROFILE=SYSTEM（RHEL 系写法），Ubuntu 的 OpenSSL 3 会报 no cipher match
     ssl_ciphers         HIGH:!aNULL:!MD5;
     ssl_session_cache   shared:SSL:10m;
     ssl_session_timeout 1d;
