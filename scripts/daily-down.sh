@@ -22,8 +22,9 @@ log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 # ---------- 1. 移出共享带宽（必须先做，否则 EIP 删不掉） ----------
 if [ -n "$CBWP" ]; then
   log "从共享带宽 $CBWP 移除 $ALLOC"
+  # 已移除时会返回错误，不能让 set -e 把脚本带走
   R=$("${A[@]}" vpc RemoveCommonBandwidthPackageIp --region "$REGION" \
-    --BandwidthPackageId "$CBWP" --IpInstanceId "$ALLOC" 2>&1)
+    --BandwidthPackageId "$CBWP" --IpInstanceId "$ALLOC" 2>&1 || true)
   if echo "$R" | grep -q '"RequestId"'; then
     echo "  已移除"
   else
@@ -39,7 +40,7 @@ log "解绑 EIP $ALLOC"
   && echo "  已解绑" || echo "  解绑失败或本就未绑定"
 
 # ---------- 3. 删除实例 ----------
-log "删除实例 $IID（系统盘一起释放）"
+log "删除实例 ${IID}（系统盘一起释放）"
 "${A[@]}" ecs DeleteInstance --RegionId "$REGION" --InstanceId "$IID" >/dev/null 2>&1 \
   && echo "  已删除" || { echo "  删除失败，检查 ecs:DeleteInstance 权限" >&2; exit 1; }
 

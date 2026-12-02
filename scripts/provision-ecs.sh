@@ -167,7 +167,7 @@ cat <<EOF
 
 下一步：
   1) bash scripts/bootstrap.sh <域名> <邮箱> <frp端口> <远端端口> http <内网端口>
-  2) 改 DNS 指向 $EIP，再签证书
+  2) 改 DNS 指向 ${EIP}，再签证书
 注意：本机若开了 Clash，SSH 可能超时，用
   ssh -o ProxyCommand='nc -X connect -x 127.0.0.1:7890 %h %p' root@$EIP
 ==========================================
