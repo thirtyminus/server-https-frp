@@ -11,6 +11,10 @@ proxyBindAddr = "127.0.0.1"
 # 服务端 debug 日志报 "accept new mux stream error: invalid protocol version"
 # 有大文件传输时设 false：yamux 窗口 256KB，跨境吞吐被限制在 窗口/RTT（约 40Mbps）
 tcpMux = false
+# 关闭 tcpMux 后连接不再复用，每个请求都要新建 work conn。
+# 默认 maxPoolCount=5 很快被撑满，客户端日志刷
+#   "work connection pool is full, discarding"
+maxPoolCount = 200
 # 强制 frpc 使用 TLS
 tls.force = true
 

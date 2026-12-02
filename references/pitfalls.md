@@ -547,4 +547,26 @@ sysctl -p
 
 **只有一种情况建议保持 `tcpMux = true`**：代理数量很多、每个流量都很小（比如几十个 IoT 端口转发），这时连接数复用更有价值。
 
+### 关掉 tcpMux 后必须调大 maxPoolCount
+
+关闭复用后每个请求都要新建 work conn，frps 的 `transport.maxPoolCount` 默认只有 **5**，飞牛页面每 2 秒轮询多次，立刻撑满：
+
+```
+[client/control.go:153] StartWorkConn contains error:
+work connection pool is full, discarding
+```
+
+注意这个错误**打印在客户端日志里**，但原因是服务端的池满了。修服务端：
+
+```toml
+# frps.toml
+[transport]
+tcpMux = false
+maxPoolCount = 200
+```
+
+客户端如果有 `transport.poolCount` 也同步调大（飞牛内置客户端通常不暴露，改服务端即可）。
+
+改完 `systemctl restart frps`，客户端会自动重连。
+
 改完用 `ss -i` 或抓包看实际速率，别凭感觉判断有没有效果。

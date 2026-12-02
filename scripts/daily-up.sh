@@ -150,6 +150,7 @@ allowPorts = [{ start = 1, end = 65535 }]
 
 [transport]
 tcpMux = false
+maxPoolCount = 200
 
 [auth]
 method = \"token\"
