@@ -338,7 +338,9 @@ curl -sI "https://$DOMAIN/" | head -1
 | `aliyun cdt` 报 not a valid product | CLI 不内置 CDT，用 Python SDK `alibabacloud_cdt20210813` |
 | frpc 报 `connect to server error: EOF` | TCP 通了被服务器关闭，多半是 `tcpMux` 两端不一致 |
 | 带宽加到 200M 上传还是只有几十 M | `tcpMux` 的 256KB 窗口卡住，关两端 tcpMux + 开 BBR |
-| 关 tcpMux 后刷 `work connection pool is full` | 同步调大 frps 的 `transport.maxPoolCount`（默认仅 5） |
+| 关 tcpMux 后刷 `work connection pool is full` | 改**客户端** `transport.poolCount`（默认 5），改 frps 的 maxPoolCount 无效 |
+| 下载/上传只有 5~6 MB/s，带宽却空闲 | 家宽上行 30~50Mbps 是硬上限，云侧加带宽无效 |
+| 大文件传输 CPU 很高 | 关掉 `useCompression`（已压缩文件无收益）和重复的 `useEncryption` |
 
 详细记录见 `references/pitfalls.md`。
 

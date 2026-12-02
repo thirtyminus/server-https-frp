@@ -547,26 +547,94 @@ sysctl -p
 
 **只有一种情况建议保持 `tcpMux = true`**：代理数量很多、每个流量都很小（比如几十个 IoT 端口转发），这时连接数复用更有价值。
 
-### 关掉 tcpMux 后必须调大 maxPoolCount
+### 关掉 tcpMux 后要调大客户端 poolCount
 
-关闭复用后每个请求都要新建 work conn，frps 的 `transport.maxPoolCount` 默认只有 **5**，飞牛页面每 2 秒轮询多次，立刻撑满：
+关闭复用后每个请求都要新建 work conn。**池的大小由客户端登录时上报的 `poolCount` 决定，默认只有 5**，飞牛页面每 2 秒轮询多次，立刻撑满：
 
 ```
 [client/control.go:153] StartWorkConn contains error:
 work connection pool is full, discarding
 ```
 
-注意这个错误**打印在客户端日志里**，但原因是服务端的池满了。修服务端：
+这个错误打印在**客户端日志**里，修也必须在**客户端**改——frps 的 `maxPoolCount` 只是允许的上限，改它没用：
 
 ```toml
-# frps.toml
+# frpc.toml（标准分段写法）
 [transport]
 tcpMux = false
-maxPoolCount = 200
+poolCount = 50
 ```
 
-客户端如果有 `transport.poolCount` 也同步调大（飞牛内置客户端通常不暴露，改服务端即可）。
+飞牛内置客户端的「配置文件」页是**点号格式**，且大部分行带 `# 不能删除` 保护注释，直接加一行即可：
 
-改完 `systemctl restart frps`，客户端会自动重连。
+```toml
+transport.tcpMux = false
+transport.poolCount = 50        ← 加这行
+transport.protocol = "tcp"
+auth.token = "33445566"
+serverPort = 47210
+serverAddr = "47.242.38.105"
+```
+
+保存后飞牛会自动热重载。若仍报 `pool is full`，说明该行被程序过滤掉了，把值加大到 100 再试。
+
+判断 tcpMux 是否真的关掉了，看 frps 上 `bindPort` 的 established 连接数：
+
+```bash
+ss -tn state established "( dport = :47210 or sport = :47210 )" | tail -n +2 | wc -l
+```
+
+只有 1~2 条说明还在复用（tcpMux 仍开着），有十几条说明已关闭。
+
+## 27. 跨境带宽的真正上限是家宽上行
+
+带宽加到 200M 甚至 1G，速度上不去时先算一下数据流向：
+
+```
+下载 NAS 文件：  NAS 硬盘 → 家宽上行 → 云服务器 → 你的电脑
+                瓶颈↑
+
+上传到 NAS：     你的电脑 → 云服务器 → 家宽下行 → NAS
+                瓶颈↑（你的上行）
+```
+
+实测从香港服务器下载 NAS 文件只有 **6.5 MB/s（52 Mbps）**，而服务器侧 200M 带宽几乎空闲——因为数据要先从家里传出来，第一段就被家宽上行卡死了。
+
+移动/联通家宽常见配置是下行 300~500M、**上行只有 30~50Mbps**，52Mbps 已经是上限。
+
+所以：
+
+- 云侧加带宽对这类"回源到家"的场景**完全无效**
+- 想提速只能升级家宽上行，或者在家时直接访问 NAS 的局域网 IP，走千兆内网
+- 判断方法：看服务器网卡实时速率，如果远低于带宽上限且 CPU 空闲，瓶颈就在链路另一端
+
+## 28. 代理层压缩会拖慢已压缩文件
+
+飞牛内置客户端自动生成的 `[[proxies]]` 段默认带：
+
+```toml
+[proxies.transport]
+useEncryption = true
+useCompression = true
+```
+
+这两个开关在大文件场景下都是负担：
+
+| 参数 | 问题 |
+|---|---|
+| `useCompression` | 视频、图片、zip 本身已是压缩格式，压缩率接近 0，纯耗 CPU + 增加处理延迟 |
+| `useEncryption` | nginx 已经用 TLS 终结了加密，这里再套一层 frp 加密属于双重加密，CPU 开销翻倍 |
+
+建议改成：
+
+```toml
+[proxies.transport]
+useEncryption = false
+useCompression = false
+```
+
+正确理解：**TLS 负责链路加密，代理层加密是多余的**；压缩只对文本类数据（日志、JSON、源码）有意义，对媒体文件是负收益。
+
+判断是否真的生效：改完看 frpc 的 CPU 占用，如果从高负载降到接近 0，说明之前一直在做无用功。
 
 改完用 `ss -i` 或抓包看实际速率，别凭感觉判断有没有效果。
