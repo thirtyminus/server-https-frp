@@ -28,11 +28,15 @@ FRP_PORT=${FRP_PORT:-47210}
 FRP_TOKEN=${FRP_TOKEN:-33445566}
 REMOTE_PORT=${REMOTE_PORT:-15666}
 CBWP=${CBWP:-cbwp-j6c4tmr9adrxigx0l4kra}   # 共享带宽包 ID，留空则不加入
+EIP_PREFIXES=${EIP_PREFIXES:-"47.238. 47.242."}  # 只接受这些网段，空格分隔；留空表示不挑
+EIP_MAX_TRY=${EIP_MAX_TRY:-15}
 NAME=${NAME:-nas-hk-$(date +%m%d%H%M)}
 
 A=(aliyun --profile "$PROFILE")
 SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=15)
-[ -n "$SSH_PROXY" ] && SSH_OPTS+=(-o "ProxyCommand=$SSH_PROXY")
+if [ -n "$SSH_PROXY" ]; then
+  SSH_OPTS+=(-o "ProxyCommand=$SSH_PROXY")
+fi
 
 log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 jget() { python3 -c "import sys,json;d=json.load(sys.stdin);print($1)" 2>/dev/null || true; }
@@ -64,13 +68,32 @@ for i in $(seq 1 40); do
 done
 
 # ---------- 2. 申请并绑定 EIP ----------
-log "申请 EIP"
-EIP_JSON=$("${A[@]}" vpc AllocateEipAddress --region "$REGION" \
-  --InternetChargeType PayByTraffic --Bandwidth 5 --Name "${NAME}-eip" 2>&1)
-ALLOC=$(echo "$EIP_JSON" | jget "d['AllocationId']")
-EIP=$(echo "$EIP_JSON" | jget "d['EipAddress']")
-[ -n "$ALLOC" ] || { echo "EIP 申请失败：$EIP_JSON" >&2; exit 1; }
-echo "EIP=$EIP"
+# 阿里云香港 EIP 段对国内家宽连通性差异极大：8.210/8.217/8.218 常不通，
+# 47.238/47.242 正常。申请后按前缀校验，不符合就释放重来。
+log "申请 EIP（优先 ${EIP_PREFIXES:-任意}）"
+NEW_ALLOC=""; EIP=""
+for i in $(seq 1 "$EIP_MAX_TRY"); do
+  EIP_JSON=$("${A[@]}" vpc AllocateEipAddress --region "$REGION" \
+    --InternetChargeType PayByTraffic --Bandwidth 5 --Name "${NAME}-eip" 2>&1)
+  ALLOC=$(echo "$EIP_JSON" | jget "d['AllocationId']")
+  EIP=$(echo "$EIP_JSON" | jget "d['EipAddress']")
+  [ -n "$ALLOC" ] || { echo "EIP 申请失败：$EIP_JSON" >&2; exit 1; }
+
+  HIT=0
+  for p in $EIP_PREFIXES; do
+    case "$EIP" in "$p"*) HIT=1 ;; esac
+  done
+  if [ -z "$EIP_PREFIXES" ] || [ "$HIT" = "1" ]; then
+    NEW_ALLOC="$ALLOC"
+    echo "  [$i] $EIP  ✓"
+    break
+  fi
+  echo "  [$i] $EIP  网段不符，释放重试"
+  "${A[@]}" vpc ReleaseEipAddress --region "$REGION" --AllocationId "$ALLOC" >/dev/null 2>&1
+  sleep 1
+done
+ALLOC="$NEW_ALLOC"
+[ -n "$ALLOC" ] || { echo "重试 $EIP_MAX_TRY 次仍未拿到目标网段" >&2; exit 1; }
 
 log "绑定 EIP"
 for i in $(seq 1 12); do
