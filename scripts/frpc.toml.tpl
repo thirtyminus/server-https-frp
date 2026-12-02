@@ -11,7 +11,11 @@ token = "{{FRP_TOKEN}}"
 
 [transport]
 tls.enable = true
-tcpMux = true
+# tcpMux 必须与服务端 frps.toml 的 [transport] tcpMux 保持一致，否则报
+# "accept new mux stream error: invalid protocol version"，客户端表现为 EOF
+# 有大量文件上传/下载时建议两端都设 false：yamux 窗口只有 256KB，
+# 跨境链路吞吐会被限制在 窗口/RTT（约 40Mbps），加带宽也没用
+tcpMux = false
 
 [[proxies]]
 name = "{{PROXY_NAME}}"

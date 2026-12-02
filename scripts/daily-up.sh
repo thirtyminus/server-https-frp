@@ -148,6 +148,9 @@ bindPort = $FRP_PORT
 vhostHTTPPort = 8080
 allowPorts = [{ start = 1, end = 65535 }]
 
+[transport]
+tcpMux = false
+
 [auth]
 method = \"token\"
 token = \"$FRP_TOKEN\"

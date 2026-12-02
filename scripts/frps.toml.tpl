@@ -7,7 +7,10 @@ bindPort = {{FRP_PORT}}
 proxyBindAddr = "127.0.0.1"
 
 [transport]
-tcpMux = true
+# 必须与 frpc.toml 的 [transport] tcpMux 一致，否则客户端报 EOF、
+# 服务端 debug 日志报 "accept new mux stream error: invalid protocol version"
+# 有大文件传输时设 false：yamux 窗口 256KB，跨境吞吐被限制在 窗口/RTT（约 40Mbps）
+tcpMux = false
 # 强制 frpc 使用 TLS
 tls.force = true
 

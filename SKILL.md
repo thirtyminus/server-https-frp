@@ -294,6 +294,8 @@ sudo /usr/local/frp/frps verify -c /usr/local/frp/frps.toml
 
 三个关键配置：`proxyBindAddr = "127.0.0.1"`（转发端口不对公网暴露）、`transport.tls.force = true`、`webServer.addr = "127.0.0.1"`（面板只走 SSH 隧道）。
 
+**`transport.tcpMux` 必须与客户端一致**，默认 `true`。若有大文件上传/下载，两端都设 `false`——yamux 窗口只有 256KB，跨境吞吐被压在 `256KB ÷ RTT`（约 40Mbps），此时加带宽完全无效。只改一端会让客户端报 `EOF`、服务端报 `invalid protocol version`。
+
 ## 8. 客户端 frpc
 
 用 `scripts/frpc.toml.tpl` 渲染后交给用户放到内网机器上。**最容易漏的是 `[[proxies]]` 段**：只填 serverAddr 和 token 时，frps 面板会显示 `clientCounts: 1` 但 `proxies: []`，访问报 502。
