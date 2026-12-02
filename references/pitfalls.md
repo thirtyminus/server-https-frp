@@ -638,3 +638,48 @@ useCompression = false
 判断是否真的生效：改完看 frpc 的 CPU 占用，如果从高负载降到接近 0，说明之前一直在做无用功。
 
 改完用 `ss -i` 或抓包看实际速率，别凭感觉判断有没有效果。
+
+## 29. 把 `Connection` 硬编码成 `"upgrade"`，媒体流会每 30 秒被掐断
+
+从 WebSocket 反代模板抄过来的写法：
+
+```nginx
+proxy_set_header Upgrade    $http_upgrade;
+proxy_set_header Connection "upgrade";   # ← 错
+```
+
+`Connection: upgrade` 被**写死**给了所有请求，包括普通 GET、Range、XHR。浏览器只在真正的 WebSocket 握手时才带 `Upgrade` 头，其余请求发给后端的是「声明要升级但没有 Upgrade 字段」的畸形请求，飞牛后端传一小段就直接 RST。
+
+典型症状：
+
+| 现象 | 具体数据（实测） |
+|---|---|
+| nginx error.log | 反复 `upstream prematurely closed connection while reading upstream` |
+| access.log | 每个 206 分片只有约 3MB，前后间隔恰好约 30 秒 |
+| 实际速率 | 约 100 KB/s，而服务器 200M 带宽基本空闲 |
+| 浏览器 | `net::ERR_HTTP2_PROTOCOL_ERROR`，播放器卡住重试 |
+
+正确写法必须用 `map` 按请求动态取值：
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    ...
+    location / {
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+```
+
+`map` 属于 http 上下文，放在 `conf.d/*.conf` 里合法；但**同一个变量名不要在多个站点文件里重复定义**，否则报 `duplicate map`。
+
+媒体站还建议 `listen 443 ssl;` 不带 `http2`：HTTP/2 下上游断流会被浏览器统一折叠成 `ERR_HTTP2_PROTOCOL_ERROR`，看不到真实状态码；HTTP/1.1 下播放器能按 Range 自动重连续传，观感明显平滑。
+
+修复后实测：同一视频分片 3~7MB 在几十毫秒内返回，error.log 不再出现 upstream 断开。
+
+**排查顺序**：先 grep `prematurely` 看 error.log，再对 access.log 里该 URL 的 206 记录算「字节数 ÷ 相邻请求时间差」，落在 3MB/30s 基本就是这条。

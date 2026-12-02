@@ -22,9 +22,9 @@ server {
 }
 
 server {
-    # nginx 1.25.1 之前用这条；1.25.1+ 也可用，只是会有 deprecated 警告
-    # 若用 1.25.1+ 想消除警告，改成两行：listen 443 ssl;  +  http2 on;
-    listen 443 ssl http2;
+    # 默认不开 http2：媒体流被上游掐断时 HTTP/2 只会报 ERR_HTTP2_PROTOCOL_ERROR，
+    # 浏览器无法按 Range 重连续传；HTTP/1.1 观感更稳。需要 http2 再自行加回。
+    listen 443 ssl;
     server_name {{DOMAIN}};
 
     ssl_certificate     /etc/nginx/ssl/{{DOMAIN}}.fullchain.pem;
@@ -50,6 +50,8 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host  $host;
 
+        # 只对真正的 WebSocket 请求发 Upgrade；切勿把 Connection 硬编码成 "upgrade"，
+        # 否则普通 GET/Range 都会被后端当成畸形升级请求，传几 MB 就断（见 pitfalls 第 29 条）
         proxy_set_header Upgrade    $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
 

@@ -341,6 +341,7 @@ curl -sI "https://$DOMAIN/" | head -1
 | 关 tcpMux 后刷 `work connection pool is full` | 改**客户端** `transport.poolCount`（默认 5），改 frps 的 maxPoolCount 无效 |
 | 下载/上传只有 5~6 MB/s，带宽却空闲 | 家宽上行 30~50Mbps 是硬上限，云侧加带宽无效 |
 | 大文件传输 CPU 很高 | 关掉 `useCompression`（已压缩文件无收益）和重复的 `useEncryption` |
+| 看视频卡、每 30 秒断一次、浏览器报 `ERR_HTTP2_PROTOCOL_ERROR` | nginx 把 `Connection` 硬编码成 `"upgrade"`，普通 Range 请求被后端当畸形升级请求掐断；改用 `map $http_upgrade $connection_upgrade`，并去掉 `http2` |
 
 详细记录见 `references/pitfalls.md`。
 
