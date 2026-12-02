@@ -444,3 +444,72 @@ cdt:ListCdtInternetTraffic
 cdt:ListCdtTrafficTiers
 cdt:ListCdtProducts
 ```
+
+## 25. tcpMux 必须两端一致，只改一边会 EOF
+
+**改 `tcpMux` 一定要同时改 frps 和 frpc，否则直接连不上。**
+
+现象：客户端每 10 秒重试一次，全部失败：
+
+```
+[client/service.go:369] try to connect to server...
+[client/service.go:380] connect to server error: EOF
+```
+
+`EOF` 而不是 `timeout` 说明 TCP 通了、服务器主动断开。此时把 frps 日志开到 debug 才能看到真正原因：
+
+```toml
+[log]
+level = "debug"
+```
+
+```
+[server/service.go:812] accept new mux stream error: invalid protocol version
+```
+
+原因：frpc 设了 `transport.tcpMux = false`，frps 还是默认的 `true`，双方对首包的协议头理解不一致，服务端解析失败直接断开。
+
+修复：两边都设同一个值。
+
+```toml
+# frps.toml
+[transport]
+tcpMux = false
+
+# frpc.toml
+[transport]
+tcpMux = false
+```
+
+改完 `systemctl restart frps`，客户端会自动重连，`clientCounts` 回到 1。
+
+### 排查手法：抓包看 FIN 是谁发的
+
+```bash
+tcpdump -i any -nn -c 20 "tcp port 47210"
+```
+
+- `Out ... Flags [F.]` 从服务器发出 → frps 主动拒绝，去看 frps 日志
+- 只有 `In` 没有 `Out` → 包没打到服务器，是链路或安全组问题
+
+区分 `EOF`（TCP 通、被对端关闭）和 `i/o timeout`（TCP 都没建立）能少走很多弯路：前者查协议/认证，后者查网络。
+
+## 26. 大流量场景下 tcpMux 与 BBR
+
+`tcpMux = true` 把多个代理复用到一条 TCP 上，底层 yamux 的流控窗口约 256KB。跨境链路 RTT 通常在 30~80ms，单流吞吐被限制在 `256KB / RTT`，也就是 **40Mbps 上下**——这时候把云带宽从 100M 加到 200M 甚至 1G 都没用，瓶颈在窗口不在带宽。
+
+优化顺序：
+
+1. 关闭两端 `tcpMux`（大文件传输场景）
+2. 两端都开 BBR，跨境高 RTT 链路提升明显：
+
+```bash
+modprobe tcp_bbr
+echo "net.core.default_qdisc=fq" >> /etc/sysctl.conf
+echo "net.ipv4.tcp_congestion_control=bbr" >> /etc/sysctl.conf
+sysctl -p
+```
+
+3. 家宽上行仍然是硬上限，云侧再优化也突破不了
+
+改完用抓包或 `ss -i` 看实际速率，别凭感觉判断有没有效果。

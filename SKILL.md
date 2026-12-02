@@ -334,6 +334,8 @@ curl -sI "https://$DOMAIN/" | head -1
 | frps 显示 `clientCounts: 1` 但 `proxies: []` | 飞牛等客户端要单独「添加代理」，不是只改服务器地址 |
 | 查 CDT 流量报 `NoPermission` | 权限加错了 RAM 子用户，先用 `aliyun sts GetCallerIdentity` 确认身份 |
 | `aliyun cdt` 报 not a valid product | CLI 不内置 CDT，用 Python SDK `alibabacloud_cdt20210813` |
+| frpc 报 `connect to server error: EOF` | TCP 通了被服务器关闭，多半是 `tcpMux` 两端不一致 |
+| 带宽加到 200M 上传还是只有几十 M | `tcpMux` 的 256KB 窗口卡住，关两端 tcpMux + 开 BBR |
 
 详细记录见 `references/pitfalls.md`。
 
