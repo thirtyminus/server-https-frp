@@ -208,6 +208,8 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
     client_max_body_size 0;
+    client_body_timeout 300s;
+
     location / {
         proxy_pass http://127.0.0.1:$REMOTE_PORT;
         proxy_set_header Host              \$host;
@@ -220,6 +222,9 @@ server {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_socket_keepalive on;
+        send_timeout 300s;
     }
 }
 CFG

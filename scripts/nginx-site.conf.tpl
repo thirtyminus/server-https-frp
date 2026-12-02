@@ -38,6 +38,7 @@ server {
     add_header Strict-Transport-Security "max-age=31536000" always;
 
     client_max_body_size 0;
+    client_body_timeout 300s;
 
     location / {
         proxy_pass http://{{BACKEND}};
@@ -56,5 +57,7 @@ server {
         proxy_send_timeout 3600s;
         proxy_buffering off;
         proxy_request_buffering off;
+        proxy_socket_keepalive on;
+        send_timeout 300s;
     }
 }
