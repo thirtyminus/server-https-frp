@@ -342,6 +342,7 @@ curl -sI "https://$DOMAIN/" | head -1
 | 下载/上传只有 5~6 MB/s，带宽却空闲 | 家宽上行 30~50Mbps 是硬上限，云侧加带宽无效 |
 | 大文件传输 CPU 很高 | 关掉 `useCompression`（已压缩文件无收益）和重复的 `useEncryption` |
 | 看视频卡、每 30 秒断一次、浏览器报 `ERR_HTTP2_PROTOCOL_ERROR` | nginx 把 `Connection` 硬编码成 `"upgrade"`，普通 Range 请求被后端当畸形升级请求掐断；改用 `map $http_upgrade $connection_upgrade`，并去掉 `http2` |
+| 删实例报 `IncorrectInstanceStatus`，但实例明明是 Running | 抢占式实例运行中删除要加 `--Force true`；`Forbidden.RAM` 才是权限问题 |
 
 详细记录见 `references/pitfalls.md`。
 

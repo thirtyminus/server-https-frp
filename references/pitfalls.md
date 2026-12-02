@@ -683,3 +683,31 @@ server {
 修复后实测：同一视频分片 3~7MB 在几十毫秒内返回，error.log 不再出现 upstream 断开。
 
 **排查顺序**：先 grep `prematurely` 看 error.log，再对 access.log 里该 URL 的 206 记录算「字节数 ÷ 相邻请求时间差」，落在 3MB/30s 基本就是这条。
+
+## 30. 抢占式实例 Running 状态删除必须带 `--Force`
+
+按需关机时执行：
+
+```bash
+aliyun ecs DeleteInstance --RegionId cn-hongkong --InstanceId i-xxx
+```
+
+返回：
+
+```
+IncorrectInstanceStatus
+The current status of the resource does not support this operation.
+```
+
+实例 `Status` 明明是 `Running`，`OperationLocks` 也是空数组，看起来毫无问题。原因是抢占式实例（`SpotStrategy: SpotAsPriceGo`）运行中直接删除要走强制释放：
+
+```bash
+aliyun ecs DeleteInstance --RegionId cn-hongkong --InstanceId i-xxx --Force true
+```
+
+加上就立即返回 RequestId。**注意区分错误码**：`Forbidden.RAM` 是权限问题（缺 `ecs:DeleteInstance`），`IncorrectInstanceStatus` 是状态问题（加 `--Force`），两者都要分别处理，别混为一谈。
+
+顺带两个脚本坑（都是实测踩到的）：
+
+- `log "删除实例 $IID（系统盘一起释放）"` —— 中文全角括号会被 bash 当成变量名的一部分，`set -u` 下直接 `IID<乱码>: unbound variable` 并静默退出。变量后紧跟中文标点一律写 `${VAR}`。
+- 幂等重跑时 `RemoveCommonBandwidthPackageIp` 会因 EIP 已不在包内返回 400，`R=$(...)` 的失败状态在 `set -e` 下会直接终止脚本。这类"预期可能失败"的调用要写成 `R=$(... 2>&1 || true)`。

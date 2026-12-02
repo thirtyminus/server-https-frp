@@ -40,9 +40,10 @@ log "解绑 EIP $ALLOC"
   && echo "  已解绑" || echo "  解绑失败或本就未绑定"
 
 # ---------- 3. 删除实例 ----------
+# 抢占式实例处于 Running 时必须带 --Force，否则报 IncorrectInstanceStatus
 log "删除实例 ${IID}（系统盘一起释放）"
-"${A[@]}" ecs DeleteInstance --RegionId "$REGION" --InstanceId "$IID" >/dev/null 2>&1 \
-  && echo "  已删除" || { echo "  删除失败，检查 ecs:DeleteInstance 权限" >&2; exit 1; }
+"${A[@]}" ecs DeleteInstance --RegionId "$REGION" --InstanceId "$IID" --Force true >/dev/null 2>&1 \
+  && echo "  已删除" || { echo "  删除失败，检查 ecs:DeleteInstance 权限或实例状态" >&2; exit 1; }
 
 sleep 8
 
