@@ -27,6 +27,7 @@ SSH_PROXY=${SSH_PROXY:-}          # 例：nc -X connect -x 127.0.0.1:7890 %h %p
 FRP_PORT=${FRP_PORT:-47210}
 FRP_TOKEN=${FRP_TOKEN:-33445566}
 REMOTE_PORT=${REMOTE_PORT:-15666}
+CBWP=${CBWP:-cbwp-j6c4tmr9adrxigx0l4kra}   # 共享带宽包 ID，留空则不加入
 NAME=${NAME:-nas-hk-$(date +%m%d%H%M)}
 
 A=(aliyun --profile "$PROFILE")
@@ -47,7 +48,7 @@ log "创建实例 $SPEC"
 R=$("${A[@]}" ecs RunInstances --RegionId "$REGION" --ImageId "$IMAGE" --InstanceType "$SPEC" \
   --VSwitchId "$VSW" --SecurityGroupId "$SG" \
   --InstanceChargeType PostPaid --SpotStrategy SpotAsPriceGo --SpotDuration 1 \
-  --SystemDisk.Category cloud_efficiency --SystemDisk.Size 20 \
+  --SystemDisk.Category cloud_essd --SystemDisk.Size 20 \
   --Password "$ECS_PASSWORD" --InstanceName "$NAME" --HostName "$NAME" --Amount 1 2>&1)
 IID=$(echo "$R" | jget "d['InstanceIdSets']['InstanceIdSet'][0]")
 [ -n "$IID" ] || { echo "创建失败：$R" >&2; exit 1; }
@@ -78,6 +79,18 @@ for i in $(seq 1 12); do
   echo "$B" | grep -q '"RequestId"' && { echo "  绑定成功"; break; }
   echo "  [$((i*5))s] 重试"; sleep 5
 done
+
+# ---------- 2.5 加入共享带宽 ----------
+if [ -n "$CBWP" ]; then
+  log "加入共享带宽 $CBWP"
+  C=$("${A[@]}" vpc AddCommonBandwidthPackageIp --region "$REGION" \
+    --BandwidthPackageId "$CBWP" --IpInstanceId "$ALLOC" 2>&1)
+  if echo "$C" | grep -q '"RequestId"'; then
+    echo "  已加入"
+  else
+    echo "  加入失败（关机时会因不在包内而无法释放，需检查）：$(echo "$C" | head -c 200)"
+  fi
+fi
 
 # ---------- 3. 改 DNS ----------
 log "更新 DNS $DOMAIN -> $EIP"

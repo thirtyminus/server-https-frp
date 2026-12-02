@@ -105,15 +105,37 @@ bash scripts/daily-down.sh i-xxxx eip-xxxx
 2. **DNS TTL 600**，每天改 A 记录后有 0~10 分钟生效窗口，这段时间访问会失败。
 3. **先删实例再释放 EIP**，顺序反了会出现中间态，且释放的 IP 可能被分给他人。
 
-成本对照（香港 `e-c2m1.large` + 20G 高效盘）：
+成本对照（香港 `e-c2m1.large` + 20G ESSD 盘）：
 
 | 模式 | 实例 | 系统盘 | 合计/月 |
 |---|---|---|---|
-| 常驻 24h | 6.5 元 | 7.2 元 | ≈13.7 元 |
-| 按需 12h + 全删 | 3.2 元 | 3.6 元 | **≈6.8 元** |
-| 按需 12h + 保留 EIP | 3.2 元 | 3.6 元 | ≈9 元（EIP 闲置费 2.2 元） |
+| 常驻 24h | 6.5 元 | 6.6 元 | ≈13 元 |
+| 按需 12h + 全删 | 3.2 元 | 3.3 元 | **≈6.5 元** |
+| 按需 12h + 保留 EIP | 3.2 元 | 3.3 元 | ≈9 元（EIP 闲置费 2.2 元） |
 
 注意：关机模式下 **NAS 无法访问**，frp 没有中转节点。
+
+**`e` 系列不支持 `cloud_efficiency` 高效云盘**，只能用 `cloud_essd`，写错会直接报 `InvalidSystemDiskCategory.ValueNotSupported`。
+
+### 关机顺序：EIP 在共享带宽包内必须先移除
+
+EIP 一旦加入共享带宽包，`ReleaseEipAddress` 会直接失败：
+
+```
+IncorrectEipStatus: Current elastic IP status does not support this operation.
+```
+
+正确顺序（`daily-down.sh` 已按此实现）：
+
+```
+1. RemoveCommonBandwidthPackageIp   移出共享带宽
+2. UnassociateEipAddress            从实例解绑
+3. DeleteInstance                   删除实例（盘一起释放）
+4. ReleaseEipAddress                释放 EIP
+5. DescribeEipAddresses / DescribeInstances 校验残留为 0
+```
+
+缺 `vpc:RemoveCommonBandwidthPackageIp` 权限时，第 1 步会 `Forbidden.RAM`，后面的释放必然失败，EIP 会一直卡在包里计费。这个权限容易漏配，因为申请和加入带宽都有权限、只有移除没有。
 
 ### 证书签发与续期（DNS 手动模式）
 
