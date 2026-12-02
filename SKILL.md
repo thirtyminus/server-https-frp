@@ -53,6 +53,8 @@ bash scripts/provision-ecs.sh ecs cn-hongkong ecs.e-c2m1.large \
 
 下单前逐个候选跑一次 `DescribePrice` 比价，别默认沿用上批次的 `u1`。
 
+**注意：`DescribePrice` 返回的 `SpotInstanceTypeOriginalPrice` 是抢占原价，不是实际账单。** 实际成交价要查 `DescribeSpotPriceHistory` 的 `SpotPrice`，通常只有原价的 1/10（香港 `e-c2m1.large` 原价 0.077、实际 0.009 元/h）。报成本时务必用实际成交价，否则会多报 8 倍。详见 `references/pitfalls.md` 第 23 条。
+
 三个必须注意的点：
 
 - 参数错误被拒时看 `error_code`：`Forbidden.RAM` 是缺权限，`DryRunOperation` 是通过

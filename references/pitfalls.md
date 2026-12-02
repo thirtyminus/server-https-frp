@@ -332,3 +332,37 @@ aliyun vpc AddCommonBandwidthPackageIp --region cn-hongkong --BandwidthPackageId
 | 远程端口 | `15666`（与 nginx `proxy_pass` 保持一致） |
 
 排障先看「日志」标签，`i/o timeout` 是链路问题，`token mismatch` 是密码问题，`login to server success` 之后才是代理规则问题。
+
+## 23. `DescribePrice` 的抢占价是"原价"，不是实际账单
+
+**最容易把用户带偏的一个字段。**
+
+```bash
+aliyun ecs DescribePrice --SpotStrategy SpotAsPriceGo ...
+# 返回 SpotInstanceTypeOriginalPrice: 0.077
+```
+
+这个 `0.077` 是**抢占原价（封顶参考价）**，不是实际扣费价。实际按市场供需成交，通常低一个数量级。真实成交价要用另一个接口：
+
+```bash
+aliyun ecs DescribeSpotPriceHistory --RegionId cn-hongkong --ZoneId cn-hongkong-c \
+  --InstanceType ecs.e-c2m1.large --NetworkType vpc
+# SpotPriceType[].SpotPrice = 实际成交价；OriginPrice = 原价
+```
+
+实测（香港，2026-12-02）：
+
+| 规格 | 配置 | 原价 | **实际成交价** | 月成本 |
+|---|---|---|---|---|
+| `ecs.e-c1m1.small` | 1C1G | 0.077 | **0.007** | ≈5 元 |
+| `ecs.e-c2m1.large` | 2C1G | 0.077 | **0.009** | ≈6.5 元 |
+| `ecs.n1.tiny` | 1C1G（老共享型） | 0.105 | **0.011** | ≈7.9 元 |
+| `ecs.u1-c1m1.large` | 2C2G | 0.542 | 视时段 | ≈12 元起 |
+
+给用户报成本时必须用 `SpotPrice`，否则会报出 8 倍的数字，用户会以为你算错了。
+
+另外两点：
+
+- 抢占价**随时浮动**，网页上看到的和 API 查到的、不同小时查到的都可能不同，属于正常
+- `n1` 系老规格只支持 `cloud_efficiency` / `cloud_ssd` 系统盘，用 `cloud_essd` 询价会报 `InvalidInstanceType.NotSupportDiskCategory`，容易误判成"下架无货"
+- `DescribeZones` 返回的 `AvailableInstanceTypes` 列表**不完整**（不含 n1 系），不能用它判断某规格是否存在，要用 `DescribePrice` 实测
