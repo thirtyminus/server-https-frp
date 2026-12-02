@@ -377,3 +377,70 @@ aliyun ecs DescribeSpotPriceHistory --RegionId cn-hongkong --ZoneId cn-hongkong-
 - 抢占价**随时浮动**，网页上看到的和 API 查到的、不同小时查到的都可能不同，属于正常
 - `n1` 系老规格只支持 `cloud_efficiency` / `cloud_ssd` 系统盘，用 `cloud_essd` 询价会报 `InvalidInstanceType.NotSupportDiskCategory`，容易误判成"下架无货"
 - `DescribeZones` 返回的 `AvailableInstanceTypes` 列表**不完整**（不含 n1 系），不能用它判断某规格是否存在，要用 `DescribePrice` 实测
+
+## 24. CDT 流量：只记地域，海外 200GB 免费
+
+用户问「流量走国内还是国外」时，答案是**只看服务器所在地域**。香港 ECS 的所有公网出流量（含 frpc 隧道到内网）全部记在 `cn-hongkong`，不会出现「国内流量」条目。
+
+免费额度按地域区分：
+
+| 方向 | 每月免费额度 |
+|---|---|
+| 海外地域（香港等） | **200 GB** |
+| 中国内地地域 | **20 GB** |
+
+不要看到控制台出现「中国内地」字样就以为流量走国内，那只是产品说明文案。
+
+### 查询方法：aliyun CLI 没有 cdt 产品
+
+CLI 3.5.4 及目前 brew 最新版都不内置 CDT，`aliyun cdt` 会报 `not a valid command or product`。用 Python SDK：
+
+```bash
+pip3 install alibabacloud_cdt20210813 alibabacloud_tea_openapi
+```
+
+```python
+from alibabacloud_tea_openapi import models as open_api_models
+from alibabacloud_cdt20210813.client import Client
+from alibabacloud_cdt20210813 import models
+
+conf = open_api_models.Config(access_key_id=AK, access_key_secret=SK)
+conf.endpoint = 'cdt.aliyuncs.com'
+c = Client(conf)
+
+c.get_cdt_service_status()           # {'Enabled': True} 服务是否开通
+c.get_cdt_internet_service_status()  # 互联网服务是否开通
+
+# 各地域已用流量（单位：字节）
+c.list_cdt_internet_traffic(models.ListCdtInternetTrafficRequest())
+
+# 流量阶梯（必须带 business_region_id）
+c.list_cdt_traffic_tiers(models.ListCdtTrafficTiersRequest(business_region_id='cn-hongkong'))
+```
+
+返回结构：
+
+```
+TrafficDetails[].BusinessRegionId   地域
+              [].ProductTrafficDetails[]  按产品拆分（cbwp / publicip）
+              [].TrafficTierDetails[]     落在哪个阶梯
+```
+
+### 权限容易加错用户
+
+同一个账号下多个 RAM 子用户权限完全不同。本例中：
+
+- `default`（zhengshu）：只有 DNS 权限，查 CDT 全部 403
+- `ecs`（create-ecs）：有 ECS/VPC/CDT 权限
+
+报 `NoPermission` 且 `AccessDeniedDetail.AuthAction` 明确指出缺哪个 Action 时，先用 `aliyun sts GetCallerIdentity` 确认当前 AK 到底是谁，再去对应子用户加权限。反复在错误的用户上加策略是白费功夫。
+
+需要的最小权限：
+
+```
+cdt:GetCdtServiceStatus
+cdt:GetCdtInternetServiceStatus
+cdt:ListCdtInternetTraffic
+cdt:ListCdtTrafficTiers
+cdt:ListCdtProducts
+```
