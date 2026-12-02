@@ -115,6 +115,35 @@ bash scripts/daily-down.sh i-xxxx eip-xxxx
 
 注意：关机模式下 **NAS 无法访问**，frp 没有中转节点。
 
+### 证书签发与续期（DNS 手动模式）
+
+证书从没签过、或域名还没指向任何服务器时，用 DNS-01 手动验证，不需要起机器：
+
+```bash
+# 1. 发起，记下输出的 TXT 值
+acme.sh --issue --dns -d 域名 --yes-I-know-dns-manual-mode-enough-go-ahead-please
+
+# 2. 加 TXT 记录 _acme-challenge.<前缀>
+aliyun alidns AddDomainRecord --profile default --DomainName <主域> \
+  --RR "_acme-challenge.<前缀>" --Type TXT --Value "<TXT值>" --TTL 600
+
+# 3. 确认权威 DNS 已生效
+dig +short TXT _acme-challenge.<域名> @vip1.alidns.com
+
+# 4. 完成签发
+acme.sh --renew -d 域名 --yes-I-know-dns-manual-mode-enough-go-ahead-please
+
+# 5. 证书保存在 <acme-home>/<域名>_ecc/fullchain.cer 和 .key
+#    拷到本地 ~/.frp-certs/ 持久保存，之后每次开机器直接下发
+
+# 6. 删掉临时 TXT 记录
+aliyun alidns DeleteDomainRecord --profile default --RecordId <上面的RecordId>
+```
+
+手动模式的续期同样要走一遍（90 天一次）。想全自动续期就改用 `--dns dns_ali` 插件，需要 `Ali_Key`/`Ali_Secret` 和 `alidns:AddDomainRecord` 权限。
+
+注意 macOS 上 acme.sh 会报 `Cannot parse _ssldate2time`，这是 BSD date 的兼容性警告，不影响证书签发和有效期。
+
 ## 一键部署（优先走这条）
 
 确认变量后，把脚本传到服务器一次跑完，跳过下面 2–7 步：
