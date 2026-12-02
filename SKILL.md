@@ -87,6 +87,34 @@ curl -s "https://check-host.net/check-tcp?host=IP:22&max_nodes=4" -H 'Accept: ap
 ssh -o ProxyCommand='nc -X connect -x 127.0.0.1:7890 %h %p' root@IP
 ```
 
+### 按需开机关机（只白天用）
+
+用户只在白天访问、晚上不需要服务时，可以每天创建再删除，成本从常驻约 14 元/月降到约 **7 元/月**（实例+盘都按实际小时计费）。
+
+```bash
+# 早上
+ECS_PASSWORD='xxx' RECORD_ID=2088253983516626944 \
+  bash scripts/daily-up.sh
+# 晚上（输出里会给 IID 和 ALLOC）
+bash scripts/daily-down.sh i-xxxx eip-xxxx
+```
+
+三条硬约束，脚本已内置：
+
+1. **证书只签一次**，存本地 `~/.frp-certs/`，每天上传。Let's Encrypt 同一域名 **7 天限 5 张**，每天重签第 6 天就会被拒。
+2. **DNS TTL 600**，每天改 A 记录后有 0~10 分钟生效窗口，这段时间访问会失败。
+3. **先删实例再释放 EIP**，顺序反了会出现中间态，且释放的 IP 可能被分给他人。
+
+成本对照（香港 `e-c2m1.large` + 20G 高效盘）：
+
+| 模式 | 实例 | 系统盘 | 合计/月 |
+|---|---|---|---|
+| 常驻 24h | 6.5 元 | 7.2 元 | ≈13.7 元 |
+| 按需 12h + 全删 | 3.2 元 | 3.6 元 | **≈6.8 元** |
+| 按需 12h + 保留 EIP | 3.2 元 | 3.6 元 | ≈9 元（EIP 闲置费 2.2 元） |
+
+注意：关机模式下 **NAS 无法访问**，frp 没有中转节点。
+
 ## 一键部署（优先走这条）
 
 确认变量后，把脚本传到服务器一次跑完，跳过下面 2–7 步：
@@ -241,6 +269,8 @@ curl -sI "https://$DOMAIN/" | head -1
 ## 配套文件
 
 - `scripts/provision-ecs.sh` —— 自动开通阿里云 ECS（默认 VPC、安全组、DryRun、下单、取 IP）
+- `scripts/daily-up.sh` —— 按需开机：建实例 → 申请 EIP → 绑 DNS → 部署 → 下发证书
+- `scripts/daily-down.sh` —— 按需关机：解绑并释放 EIP → 删除实例
 - `scripts/bootstrap.sh` —— 一键完成服务器端全部初始化，执行后打印 token 与面板密码
 - `scripts/issue-cert.sh` —— 单独签发证书（http / alpn 两种模式）
 - `scripts/*.tpl` —— frps、nginx、frpc 配置模板
