@@ -735,3 +735,78 @@ aliyun ecs DeleteInstance --RegionId cn-hongkong --InstanceId i-xxx --Force true
 
 - `log "删除实例 $IID（系统盘一起释放）"` —— 中文全角括号会被 bash 当成变量名的一部分，`set -u` 下直接 `IID<乱码>: unbound variable` 并静默退出。变量后紧跟中文标点一律写 `${VAR}`。
 - 幂等重跑时 `RemoveCommonBandwidthPackageIp` 会因 EIP 已不在包内返回 400，`R=$(...)` 的失败状态在 `set -e` 下会直接终止脚本。这类"预期可能失败"的调用要写成 `R=$(... 2>&1 || true)`。
+
+## 31. 隧道"假活"：443 握手成功，但页面一直转圈
+
+现象：
+
+- 浏览器/curl 能完成 TLS 握手（0.2 秒），但 TTFB 永远等不到，20 秒超时
+- 服务器上 `systemctl is-active nginx frps` 都是 `active`
+- frps 面板 `clientCounts: 1`，代理也在线，日志还在刷 `get a user connection`
+
+**看起来一切正常，其实隧道里那条 TCP 已经废了。**
+
+定位方法（服务器上执行）：
+
+```bash
+# 1. 后端直连是否响应
+curl -sS -o /dev/null -w "%{http_code} %{time_starttransfer}\n" --max-time 10 http://127.0.0.1:15666/
+
+# 2. 看隧道连接的真实状态
+ss -tin "( sport = :47210 )" | grep -E "ESTAB|rto|cwnd|lastrcv"
+```
+
+关键判据：
+
+| 指标 | 正常 | 假活 |
+|---|---|---|
+| `rto` / `backoff` | 0.2s 级 | `rto:65536 backoff:8` |
+| `cwnd` | 十几~几十 | `cwnd:1 ssthresh:7` |
+| `lost` / `bytes_retrans` | 0 | `lost:1`、`bytes_retrans` 几千 |
+| `lastrcv` | 几秒内 | 几百秒前 |
+| `Send-Q` | 0 | 堆积（如 1063） |
+
+`lastrcv` 是最后一次收到对端**数据**的时间。几百秒没动静，说明客户端早就不发了，只是 frps 不知道——请求被派发到这条死连接上，只能等 RTO 退避，看起来就是"网络卡住"。
+
+解决：
+
+```bash
+systemctl restart frps
+```
+
+客户端 8 秒内自动重连，后端立刻恢复 200（实测 TTFB 从超时变成 60ms）。**不要重装、不要改配置**，重启 frps 清空连接池就够了。
+
+## 32. BBR 在 Ubuntu 上不会自动生效
+
+很多人（包括我）会以为"开了 BBR"，实际查一下：
+
+```bash
+sysctl -n net.ipv4.tcp_available_congestion_control
+# 输出：reno cubic     ← 没有 bbr，模块根本没加载
+sysctl -n net.ipv4.tcp_congestion_control
+# 输出：cubic
+```
+
+原因有两个，叠在一起：
+
+1. Ubuntu 自带 `/etc/sysctl.d/10-bufferbloat.conf`，里面写的是 `-net.core.default_qdisc = fq_codel`——**行首的减号表示禁用**，所以 `default_qdisc` 并不会被设成 fq_codel
+2. 系统里没有任何地方设置 `tcp_congestion_control=bbr`
+
+正确做法是自己写一份覆盖：
+
+```bash
+cat > /etc/sysctl.d/99-bbr.conf <<'EOF'
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+EOF
+sysctl --system
+```
+
+再验证：
+
+```bash
+sysctl -n net.ipv4.tcp_congestion_control   # bbr
+sysctl -n net.core.default_qdisc            # fq
+```
+
+这一步对跨境高 RTT + 丢包链路影响极大：cubic 遇到丢包会把 `cwnd` 砍到 1 并 RTO 退避到 64 秒（正是上一条"假活"的成因之一），BBR 则是按带宽时延积估算，丢包后恢复快得多。`daily-up.sh` 已内置这段配置。

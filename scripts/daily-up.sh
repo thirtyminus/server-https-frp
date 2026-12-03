@@ -137,6 +137,11 @@ apt-get update -qq
 apt-get install -y -qq nginx curl tar openssl ca-certificates >/dev/null 2>&1
 systemctl enable --now nginx >/dev/null 2>&1
 
+# 跨境高 RTT + 丢包链路必须开 BBR；Ubuntu 自带的 10-bufferbloat.conf 只把
+# default_qdisc 注释掉，BBR 根本不会自动加载，必须自己写一份
+printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' > /etc/sysctl.d/99-bbr.conf
+sysctl --system >/dev/null 2>&1
+
 FRP_VER=0.72.0
 curl -fsL -o /tmp/frp.tgz \"https://ghfast.top/https://github.com/fatedier/frp/releases/download/v\${FRP_VER}/frp_\${FRP_VER}_linux_amd64.tar.gz\"
 tar xzf /tmp/frp.tgz -C /tmp

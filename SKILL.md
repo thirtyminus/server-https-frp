@@ -343,6 +343,8 @@ curl -sI "https://$DOMAIN/" | head -1
 | 大文件传输 CPU 很高 | 关掉 `useCompression`（已压缩文件无收益）和重复的 `useEncryption` |
 | 看视频卡、每 30 秒断一次、浏览器报 `ERR_HTTP2_PROTOCOL_ERROR` | nginx 把 `Connection` 硬编码成 `"upgrade"`，普通 Range 请求被后端当畸形升级请求掐断；改用 `map $http_upgrade $connection_upgrade`，并去掉 `http2` |
 | 删实例报 `IncorrectInstanceStatus`，但实例明明是 Running | 抢占式实例运行中删除要加 `--Force true`；`Forbidden.RAM` 才是权限问题 |
+| 443 握手成功但页面一直转圈，各服务都显示 active | 隧道 TCP 假活，`ss -tin` 看到 `rto:65536 backoff` / `lastrcv` 是几百秒前，`systemctl restart frps` 即可 |
+| 以为开了 BBR 其实没开 | Ubuntu 的 `10-bufferbloat.conf` 用 `-` 禁用了 qdisc，且没配 congestion_control，需自建 `/etc/sysctl.d/99-bbr.conf` |
 
 详细记录见 `references/pitfalls.md`。
 
