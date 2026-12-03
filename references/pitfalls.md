@@ -776,6 +776,31 @@ systemctl restart frps
 
 客户端 8 秒内自动重连，后端立刻恢复 200（实测 TTFB 从超时变成 60ms）。**不要重装、不要改配置**，重启 frps 清空连接池就够了。
 
+### 根因：移动 CGNAT 会静默回收空闲连接
+
+这条如果反复出现（一天两次以上），说明不是偶发，而是运营商 NAT 会话表把空闲 TCP 悄悄清了，frp 池里的连接变成"僵尸"，frps 却毫不知情。
+
+默认 `net.ipv4.tcp_keepalive_time` 是 **7200 秒（2 小时）**，等于完全没有保护。把服务端探活缩短：
+
+```bash
+cat > /etc/sysctl.d/99-keepalive.conf <<'EOF'
+net.ipv4.tcp_keepalive_time=120
+net.ipv4.tcp_keepalive_intvl=30
+net.ipv4.tcp_keepalive_probes=3
+EOF
+sysctl --system
+```
+
+效果：空闲 2 分钟后开始探活，每 30 秒一次，连续 3 次无响应就断开，僵尸连接最多存在约 3.5 分钟，不会再被派发请求。`daily-up.sh` 已内置这段。
+
+客户端侧还可以加一行（可选，需要改飞牛配置）：
+
+```toml
+transport.dialServerKeepalive = 30
+```
+
+两端都开探活，恢复时间可以压到 1 分钟内。
+
 ## 32. BBR 在 Ubuntu 上不会自动生效
 
 很多人（包括我）会以为"开了 BBR"，实际查一下：

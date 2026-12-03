@@ -140,6 +140,9 @@ systemctl enable --now nginx >/dev/null 2>&1
 # 跨境高 RTT + 丢包链路必须开 BBR；Ubuntu 自带的 10-bufferbloat.conf 只把
 # default_qdisc 注释掉，BBR 根本不会自动加载，必须自己写一份
 printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' > /etc/sysctl.d/99-bbr.conf
+# 移动 CGNAT 会静默回收空闲连接，frp 连接池里的长连接会变成"假活"，
+# 默认 2 小时才探测太慢，缩短到 2 分钟，3 次探活失败即断开
+printf 'net.ipv4.tcp_keepalive_time=120\nnet.ipv4.tcp_keepalive_intvl=30\nnet.ipv4.tcp_keepalive_probes=3\n' > /etc/sysctl.d/99-keepalive.conf
 sysctl --system >/dev/null 2>&1
 
 FRP_VER=0.72.0
