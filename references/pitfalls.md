@@ -839,3 +839,34 @@ curl -sS -o /dev/null -w "%{size_download}B %{speed_download}B/s\n" \
 解决：播放器里选「原画 / 直接播放」，或在飞牛影视设置里把远程播放码率调到「不限制」。
 
 **教训**：`upstream prematurely closed` 只说明上游把连接关了，不代表上游网络有问题——应用主动切分片也会触发同样的日志，别一看到这条日志就去改 nginx。
+
+### 进阶：用 nginx 的三个时间字段直接算出真实速率
+
+只看 `body_bytes_sent` 和日志时间戳对不上账，加一行带计时的 log_format 就能一锤定音：
+
+```nginx
+# /etc/nginx/conf.d/00-logformat.conf（注意前缀要排在站点配置之前）
+log_format timed '$time_local "$request" $status body=$body_bytes_sent req=$request_time up=$upstream_response_time first=$upstream_header_time';
+```
+
+然后在 server 块里 `access_log /var/log/nginx/timed.log timed;`。
+
+实测样本：
+
+```
+media/range  206  body=3,068,336  req=30.064s  up=30.065s  first=0.241s
+play/record  200  body=31         req=0.070s
+```
+
+怎么读：
+
+| 字段 | 值 | 结论 |
+|---|---|---|
+| `first` | 0.24s | 上游响应快，排除建连慢、找不到文件 |
+| `up` | 30.06s | 上游确实在持续传数据 |
+| `body ÷ up` | 3MB ÷ 30s ≈ 102KB/s ≈ **816kbps** | 稳定在 1Mbps，是限速不是超时 |
+
+两个要点：
+
+- `req` 与 `up` 几乎相等，说明瓶颈 100% 在上游，nginx 自身没有拖后腿
+- 「3MB / 30 秒」这种整数关系往往不是巧合，而是 **固定码率** 的结果（3MB ÷ 1Mbps = 30s），不要误判成 30 秒超时
