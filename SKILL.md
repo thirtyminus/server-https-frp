@@ -345,6 +345,7 @@ curl -sI "https://$DOMAIN/" | head -1
 | 删实例报 `IncorrectInstanceStatus`，但实例明明是 Running | 抢占式实例运行中删除要加 `--Force true`；`Forbidden.RAM` 才是权限问题 |
 | 443 握手成功但页面一直转圈，各服务都显示 active | 隧道 TCP 假活，`ss -tin` 看到 `rto:65536 backoff` / `lastrcv` 是几百秒前，`systemctl restart frps` 即可 |
 | 以为开了 BBR 其实没开 | Ubuntu 的 `10-bufferbloat.conf` 用 `-` 禁用了 qdisc，且没配 congestion_control，需自建 `/etc/sysctl.d/99-bbr.conf` |
+| 视频卡但网页正常 | 先在服务器上拉静态大文件对比：静态 5-6MB/s 而媒体 0.1MB/s，问题在 NAS 应用层（飞牛远程播放码率限制），不是网络 |
 
 详细记录见 `references/pitfalls.md`。
 
