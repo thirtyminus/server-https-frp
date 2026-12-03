@@ -317,6 +317,30 @@ aliyun vpc AddCommonBandwidthPackageIp --region cn-hongkong --BandwidthPackageId
 
 **不要在这上面浪费时间重装 nginx、重配 frps、改安全组**——那些都跟这个现象无关。
 
+### 补充：能不能「按 IP 找回」上次那个好 IP？
+
+可以，但按需每天启停不合适。阿里云提供了 `AllocateEipAddressPro`（控制台叫「申请特定 EIP」）：
+
+```bash
+aliyun vpc AllocateEipAddressPro --region cn-hongkong \
+  --IpAddress 47.242.38.105 --InstanceChargeType PostPaid \
+  --InternetChargeType PayByTraffic --Bandwidth 5
+```
+
+限制与成本（实测 2026-12）：
+
+| 项 | 值 |
+|---|---|
+| 额度 | **每月 20 次**（账号级），超限只能随机申请 |
+| 可找回范围 | 只能找回**自己 7 天内用过**、且当前没被别人占用的 IP |
+| 费用 | 与随机申请同价；失败不额外收费 |
+
+对「每天关机、早上开机」的场景，20 次/月只够 20 天，必然不够用，所以**本项目不采用**，继续用随机申请 + 按网段前缀筛选（`EIP_PREFIXES="47.238. 47.242."`）的方案。
+
+另一个看似更省事的做法是**保留 EIP 不释放**，这样 IP 永久固定、DNS 也不用改。代价是香港 EIP 保有费 **0.04 元/小时/个**，只在未绑定 ECS 时收；按每晚闲置 12 小时算约 **0.48 元/天、14 元/月**，对按需场景不划算。
+
+结论：**按需启停就老老实实每天释放、每天挑段**，多试几次的成本远低于以上两种方案。
+
 ## 22. 飞牛内置 FRP 客户端要单独"添加代理"
 
 飞牛 fnOS 的「设置 → 远程访问 → FRP」有四个标签：服务器 / 添加代理 / 配置文件 / 日志。
