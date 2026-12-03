@@ -204,13 +204,21 @@ server {
 }
 CFG
 cat > /etc/nginx/conf.d/$DOMAIN.conf <<'CFG'
+map \$http_upgrade \$connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
     server_name $DOMAIN;
     ssl_certificate     /etc/nginx/ssl/$DOMAIN.fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/$DOMAIN.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 1d;
+    add_header Strict-Transport-Security \"max-age=31536000\" always;
     client_max_body_size 0;
     client_body_timeout 300s;
 
@@ -220,9 +228,10 @@ server {
         proxy_set_header X-Real-IP         \$remote_addr;
         proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Host  \$host;
         proxy_http_version 1.1;
         proxy_set_header Upgrade    \$http_upgrade;
-        proxy_set_header Connection \"upgrade\";
+        proxy_set_header Connection \$connection_upgrade;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         proxy_buffering off;
