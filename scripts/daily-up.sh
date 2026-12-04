@@ -33,7 +33,10 @@ EIP_MAX_TRY=${EIP_MAX_TRY:-15}
 NAME=${NAME:-nas-hk-$(date +%m%d%H%M)}
 
 A=(aliyun --profile "$PROFILE")
-SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=15)
+# 必须加 UserKnownHostsFile=/dev/null：EIP 会被回收复用，昨天同一 IP 的旧指纹留在
+# known_hosts 里会导致 ssh 拒绝密码登录（Password authentication is disabled ...），
+# 而 StrictHostKeyChecking=no 对这种情况无效
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15)
 if [ -n "$SSH_PROXY" ]; then
   SSH_OPTS+=(-o "ProxyCommand=$SSH_PROXY")
 fi

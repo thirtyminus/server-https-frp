@@ -914,3 +914,37 @@ play/record  200  body=31         req=0.070s
 排查顺序建议：先确认媒体文件到底存在哪里——**NAS 本地盘 / 挂载的网盘（夸克、阿里云盘、115 等）/ STRM 指向的远端**。网盘非会员普遍限速在 1Mbps 左右，播放 4K 必然卡。
 
 解决办法：把文件转存/下载到 NAS 本地目录再播，或开通网盘会员。
+
+---
+
+## 34. EIP 被回收复用后，ssh 拒绝密码登录
+
+按需开关机时 EIP 会被释放再申请，很可能**又拿到昨天用过的同一个 IP**（实测连续两天都是 `47.242.248.253`）。此时本机 `~/.ssh/known_hosts` 里存着上一次实例的主机指纹，与新机器的指纹冲突，ssh 会直接拒绝密码认证：
+
+```
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+Offending ED25519 key in /home/user/.ssh/known_hosts:44
+Password authentication is disabled to avoid man-in-the-middle attacks.
+root@47.242.248.253: Permission denied (publickey,password).
+```
+
+关键点：**`-o StrictHostKeyChecking=no` 对这种冲突无效**，它只跳过“未知主机”的确认，不处理“指纹已变”的情况。脚本会卡在「等待 sshd」直到超时，然后静默退出。
+
+解决：所有 ssh/scp 都加 `-o UserKnownHostsFile=/dev/null`，不读本机 known_hosts。
+
+```bash
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15)
+```
+
+`daily-up.sh` 已内置。
+
+## 35. sshd 在 apt 安装期间会短暂拒绝密码登录
+
+部署中刚跑完 `apt-get install`（装 nginx 等）时，紧接着的 ssh 可能失败：
+
+```
+Permission denied, please try again.
+root@x.x.x.x: Permission denied (publickey,password).
+```
+
+过 10~20 秒再连就正常了，属于 sshd 启动初期的限流，不是密码错、也不是权限问题。**不要因此重装机器或改密码**，加重试即可（脚本里等待 sshd 的那段循环会自动跳过，所以部署中途失败时手动重跑最后一步就行）。
