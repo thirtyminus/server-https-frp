@@ -256,6 +256,13 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx && echo NGINX_OK
 "
 
+log "部署隧道自愈守护"
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+sshpass -p "$ECS_PASSWORD" ssh "${SSH_OPTS[@]}" root@"$EIP" \
+  'cat > /usr/local/bin/frp-health.sh && chmod +x /usr/local/bin/frp-health.sh && ( crontab -l 2>/dev/null | grep -v frp-health; echo "* * * * * /usr/local/bin/frp-health.sh" ) | crontab -' \
+  < "$SCRIPT_DIR/frp-health.sh"
+echo "  已安装（每分钟探测，客户端在线但后端不通时自动重启 frps）"
+
 cat <<EOF
 
 ================ 已开机 ================

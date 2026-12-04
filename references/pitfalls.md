@@ -948,3 +948,38 @@ root@x.x.x.x: Permission denied (publickey,password).
 ```
 
 过 10~20 秒再连就正常了，属于 sshd 启动初期的限流，不是密码错、也不是权限问题。**不要因此重装机器或改密码**，加重试即可（脚本里等待 sshd 的那段循环会自动跳过，所以部署中途失败时手动重跑最后一步就行）。
+
+## 36. "假活"会反复出现：装自愈守护，别靠人盯
+
+`tcpMux = false` 带来的连接池假活不是一次性故障，实测**连续两天各出现 1~2 次**。keepalive 只能发现物理断链；如果 NAT 映射还在、TCP 探活有应答，但 frpc 那端不再处理请求，服务端完全无从察觉——只能重启 frps。
+
+这是模式选择的必然代价，记住权衡：
+
+| 配置 | 优点 | 代价 |
+|---|---|---|
+| `tcpMux = true`（默认） | 单连接，不会有池假活 | 所有代理共用一条 TCP，大文件占满后飞牛轮询饿死，页面假死 |
+| `tcpMux = false` + 连接池 | 上传/浏览互不抢占 | 需要维护几十条长连接，容易假活 |
+
+所以不要试图通过改回 `tcpMux = true` 来"治"它，那会把上传卡死的老问题请回来。
+
+正确做法是装一个分钟级自愈守护（`scripts/frp-health.sh`），`daily-up.sh` 已自动部署：
+
+```bash
+# /usr/local/bin/frp-health.sh 逻辑
+curl 后端 → 失败 → 3 秒后再试 → 仍失败 → 查 clientCounts
+  ≥1（客户端在线，说明是假活）→ systemctl restart frps
+  =0 （客户端真离线，可能 NAS 关机）→ 什么都不做，只记日志
+```
+
+```bash
+* * * * * /usr/local/bin/frp-health.sh
+```
+
+判据：`clientCounts = 1` 但后端超时 → 假活，重启 frps 一定好；`clientCounts = 0` → 查 NAS 是否开机。**这个区分很重要**，不然 NAS 晚上关机时会被无意义地反复重启 frps。
+
+进一步降低概率（客户端侧，需在飞牛里改）：
+
+```toml
+transport.poolCount = 10              # 池子小，被回收的概率低
+transport.dialServerKeepalive = 30    # 客户端主动探活，恢复更快
+```

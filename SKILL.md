@@ -347,6 +347,7 @@ curl -sI "https://$DOMAIN/" | head -1
 | 以为开了 BBR 其实没开 | Ubuntu 的 `10-bufferbloat.conf` 用 `-` 禁用了 qdisc，且没配 congestion_control，需自建 `/etc/sysctl.d/99-bbr.conf` |
 | 视频卡但网页正常 | 先在服务器上拉静态大文件对比：静态 5-6MB/s 而媒体 0.1MB/s，问题在 NAS 应用层（飞牛远程播放码率限制），不是网络 |
 | 媒体流恒定卡在 ~1Mbps 且换 IP 无变化 | 文件多半挂在网盘（夸克/阿里云盘/115）上，非会员被限速 1Mbps；转存到 NAS 本地盘再播 |
+| 假活反复出现 | 已装 frp-health.sh 分钟级自愈；不要改回 tcpMux=true，会请回上传卡死的老问题 |
 
 详细记录见 `references/pitfalls.md`。
 
